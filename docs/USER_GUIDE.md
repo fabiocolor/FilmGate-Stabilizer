@@ -27,7 +27,7 @@ You choose what to measure:
   the corner of the frame. Use this when the frame edges are hard to read, for
   example in dark scenes.
 
-When a measurement fails, the analyzer can leave the frame alone or fill the gap from neighbouring frames. Check those frames in `review.txt`.
+When a measurement fails, the analyzer can leave the frame alone or fill the gap from neighbouring frames. The picture fallback needs nearby frames with measured film marks. It cannot establish a reference for an entire shot that has none. Check any gaps in `review.txt`.
 
 ## Analyzer setup
 

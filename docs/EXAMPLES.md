@@ -1,6 +1,6 @@
 # Film examples
 
-## When the sprocket holes are outside the scan
+## Tracking a visible aperture
 
 ### A hillside scene with rounded corners
 
@@ -11,17 +11,6 @@ Across the shot, the lower edge drifted through 17.6 pixels vertically before co
 ![Full archive preview and a detail of the lower aperture edge](../assets/examples/hillside-aperture.webp)
 
 [Play the comparison](../assets/examples/hillside-aperture.mp4) · [Aperture settings](../presets/hillside-aperture.json)
-
-
-### *Tacna–Arica* without the perforations
-
-We took frames 360–471 of reel 2 and removed 240 pixels from each side of the 2048 × 1556 scan. Both sides of the comparison start with that same 1568 × 1556 crop. The shot plays at 16 fps.
-
-FilmGate measured three sections of the lower printed line and corrected vertical movement. Watch the roofs. Across all 111 consecutive frame pairs, the upper line’s vertical jump went from 46.8 to 3.2 pixels at the 95th percentile. The buildings went from 45.7 to 2.0 pixels by the same measure. The full frame shows the exposed border after the shift.
-
-![Street scene with a detail of the upper frame line](../assets/examples/tacna-arica-frame-line.webp)
-
-[Play the comparison](../assets/examples/tacna-arica-frame-line.mp4) · [Tracking settings for this crop](../presets/tacna-cropped-frame-line.json)
 
 ## Tracking perforations
 
@@ -94,8 +83,7 @@ an intertitle and the start of a street shot. Read it from left to right.
 
 - **Dark scans with tight borders and no perforations.** When the only
   physical feature is a faint picture edge that merges into a dark border, little weave may be removed. Check the result at playback speed.
-- **Scans cropped inside the picture.** Nothing on the film is visible to
-  measure. Use a picture-based stabilizer.
+- **Picture-only transfers.** A door frame, tree line or other edge in the scene can give a false reading. Use a picture-based stabilizer when the transfer has no visible film mark.
 - **Rotation, scale changes and warping.** Only horizontal and vertical
   movement is corrected. Rotation and uniform scale from two marks is
   available as an experimental setting.

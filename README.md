@@ -4,22 +4,6 @@ FilmGate Stabilizer corrects gate weave in overscanned film. Choose a part of th
 
 ## Before and after
 
-### A hillside scene without sprocket holes
-
-The scan includes the rounded corners of the picture. The sprocket holes are outside the frame. FilmGate follows the top and left edges while the two people on the hill move. Watch the lower edge in the detail below.
-
-![Hillside scene and lower aperture edge before and after](assets/examples/hillside-aperture.webp)
-
-[Play the full five-second comparison](assets/examples/hillside-aperture.mp4)
-
-### A street in *Tacna–Arica* with the sprockets cropped out
-
-Watch the roofline and the people standing in the doorway. The whole street jumps vertically in the scan. For this demonstration we cropped both rows of sprocket holes out of the original overscan before tracking. FilmGate follows the lower printed frame line. The detail shows the upper line.
-
-![Tacna–Arica street and upper frame line before and after](assets/examples/tacna-arica-frame-line.webp)
-
-[Play the seven-second comparison at 16 fps](assets/examples/tacna-arica-frame-line.mp4)
-
 ### A moving shot on a 35 mm trailer
 
 In *La muralla verde*, a man crosses the frame while the top of the picture bobs up and down. The analyzer follows two perforations. Watch the upper frame line in the detail view and the movement of the man in the full picture.
@@ -74,7 +58,7 @@ The installers include the plugin, the Python analyzer and the [presets](presets
 
 Keep the film edge, perforations or printed frame line in the scan. Use the printed frame line if the picture slips relative to the perforations. For dark scenes, a clear perforation is often easier to follow than the picture edge. A scanner mask stays fixed and gives a false reading.
 
-If the scan is cropped inside the picture, there is no film reference to track. The normal correction is a horizontal or vertical shift. Bent film and local warping need a different treatment. The plugin leaves the framing and crop to you.
+If the picture fills the scan and no film mark is visible, FilmGate has no reference for measuring gate weave. An edge in the scene, such as a door frame, can give a false reading. The normal correction is a horizontal or vertical shift. Bent film and local warping need a different treatment. The plugin leaves the framing and crop to you.
 
 [User guide](docs/USER_GUIDE.md) · [Examples](docs/EXAMPLES.md) · [Build from source](docs/BUILD.md) · [Release notes](docs/RELEASE_NOTES.md) · [Report an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 
