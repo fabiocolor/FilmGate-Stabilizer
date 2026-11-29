@@ -47,7 +47,7 @@ OfxStatus pGetDoubleN(OfxPropertySetHandle p, const char* k, int n, double* v) {
 
 struct TestImage { Props props; std::vector<float> pixels; };
 struct Clip { Props props; std::map<long, TestImage*> frames; };
-struct Param { Props props; std::string text; int integer = 0; };
+struct Param { Props props; std::string text; int integer = 0; double real = 0; bool isDouble = false; };
 struct Effect { Props props; Clip source, output; std::map<std::string, Param> params; };
 Effect& E(OfxImageEffectHandle e) { return *reinterpret_cast<Effect*>(e); }
 std::atomic<int> fetched{0}, released{0}, neighbourFetches{0};
@@ -77,8 +77,12 @@ OfxStatus clipGetImage(OfxImageClipHandle c, OfxTime t, const OfxRectD*, OfxProp
   return kOfxStatOK;
 }
 OfxStatus clipReleaseImage(OfxPropertySetHandle) { ++released; return kOfxStatOK; }
-OfxStatus paramDefine(OfxParamSetHandle s, const char*, const char* n, OfxPropertySetHandle* p) {
-  *p = H(reinterpret_cast<Effect*>(s)->params[n].props);
+OfxStatus paramDefine(OfxParamSetHandle s, const char* type, const char* n, OfxPropertySetHandle* p) {
+  auto& param = reinterpret_cast<Effect*>(s)->params[n];
+  param.isDouble = type && std::string(type) == kOfxParamTypeDouble;
+  if (param.isDouble) param.real = 1.0;  // strength 1; tests set other values explicitly
+  if (type && std::string(type) == kOfxParamTypeBoolean) param.integer = 1;
+  *p = H(param.props);
   return kOfxStatOK;
 }
 OfxStatus paramGetHandle(OfxParamSetHandle s, const char* n, OfxParamHandle* h, OfxPropertySetHandle* p) {
@@ -94,6 +98,7 @@ OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) {
   va_start(a, time);
   // The plugin asks for strings with char** and integers/choices with int*.
   if (P(H(p.props)).strings.count(kOfxParamPropStringMode)) *va_arg(a, char**) = p.text.data();
+  else if (p.isDouble) *va_arg(a, double*) = p.real;
   else *va_arg(a, int*) = p.integer;
   va_end(a);
   return kOfxStatOK;

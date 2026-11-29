@@ -92,6 +92,18 @@ int main(int argc, char** argv) {
   effect.params["offset"].integer = offset;
   effect.params["lobes"].integer = lobes;
   effect.params["opaque_border"].integer = std::filesystem::exists(root+"/transparent_border") ? 0 : 1;
+  // Live tracking: no analysis file; live.txt holds track, search (% of width), fill gaps and the
+  // largest allowed mean pixel error against the reference rendered with the true weave.
+  double liveTolerance = -1;
+  if (std::filesystem::exists(root + "/live.txt")) {
+    std::ifstream live(root + "/live.txt");
+    live >> effect.params["track"].integer >> effect.params["search"].real >> effect.params["fill_gaps"].integer >> liveTolerance;
+    effect.params["analysis"].text = "";
+    effect.params["strength"].real = 1.0;
+    effect.params["axes"].integer = 0;
+    effect.params["perf_side"].integer = 0;
+    for (const char* k : {"edge_left", "edge_right", "edge_top", "edge_bottom"}) effect.params[k].integer = 1;
+  }
   const int pitch = w * c + padding;
   auto transfer = [&](TestImage* im, bool upload) {
     using namespace gatelock::cuda;
@@ -234,17 +246,23 @@ int main(int argc, char** argv) {
       else if(metalGpu) {data=im->pixels.data()+16;std::memcpy(data,metalImages.at(im).contents,size_t(pitch)*h*4);}
 #endif
       else pGetPointer(H(im->props), kOfxImagePropData, 0, reinterpret_cast<void**>(&data));
-      double frameError = 0, identityError = 0;
+      double frameError = 0, identityError = 0, sumError = 0;
       for (int y = 0; y < h; ++y)
         for (int x = 0; x < w*c; ++x) {
           float got = data[(h-1-y)*sign*pitch+x], want = expected[frameSize*i+size_t(y)*w*c+x];
           verify(std::isfinite(got), "nonfinite output");
           frameError = std::max(frameError, double(std::abs(got-want)));
+          sumError += std::abs(got-want);
           identityError = std::max(identityError, double(std::abs(got-source[frameSize*i+size_t(y)*w*c+x])));
         }
       // An ambiguous gate is allowed to refuse a correction, but only with an
       // explicit warning and byte-exact unchanged pixels. Report coverage.
-      if (warningWant == -2 && !persistent.empty() && identityError == 0) ++bypassed;
+      if (liveTolerance >= 0) {
+        // Live measurement is subpixel, not exact: judge the mean error inside the picture.
+        const double mean = sumError / (double(w) * h * c);
+        if (mean > liveTolerance) std::cout << "frame " << i << " mean error " << mean << "\n";
+        worst = std::max(worst, mean > liveTolerance ? 1.0 : 0.0);
+      } else if (warningWant == -2 && !persistent.empty() && identityError == 0) ++bypassed;
       else worst = std::max(worst, frameError);
       for (size_t j = 0; j < im->pixels.size(); ++j) {
         bool active = j >= 16 && j < size_t(16+pitch*h) && (j-16)%pitch < size_t(w*c);
