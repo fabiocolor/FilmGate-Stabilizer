@@ -1,0 +1,13 @@
+{
+  "gate_box": [346, 282, 1946, 1418],
+  "tracked_edges": ["right"],
+  "stabilize_axes": "x",
+  "search_range": [48, 12],
+  "max_correction": 56,
+  "border_tone": "bright",
+  "min_contrast": 0.02,
+  "min_visible_edge": 0.32,
+  "max_spread": 6,
+  "grain_averaging": 9,
+  "refinement_window": 4
+}
