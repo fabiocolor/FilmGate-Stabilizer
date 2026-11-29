@@ -4,6 +4,22 @@ FilmGate Stabilizer corrects gate weave in overscanned film. Choose a part of th
 
 ## Before and after
 
+### A hillside scene without sprocket holes
+
+The scan includes the rounded corners of the picture. The sprocket holes are outside the frame. FilmGate follows the top and left edges while the two people on the hill move. Watch the lower edge in the detail below.
+
+![Hillside scene and lower aperture edge before and after](assets/examples/hillside-aperture.webp)
+
+[Play the full five-second comparison](assets/examples/hillside-aperture.mp4)
+
+### A street in *Tacna–Arica* with the sprockets cropped out
+
+Watch the roofline and the people standing in the doorway. The whole street jumps vertically in the scan. For this demonstration we cropped both rows of sprocket holes out of the original overscan before tracking. FilmGate follows the lower printed frame line. The detail shows the upper line.
+
+![Tacna–Arica street and upper frame line before and after](assets/examples/tacna-arica-frame-line.webp)
+
+[Play the seven-second comparison at 16 fps](assets/examples/tacna-arica-frame-line.mp4)
+
 ### A moving shot on a 35 mm trailer
 
 In *La muralla verde*, a man crosses the frame while the top of the picture bobs up and down. The analyzer follows two perforations. Watch the upper frame line in the detail view and the movement of the man in the full picture.

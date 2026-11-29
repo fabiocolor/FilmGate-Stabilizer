@@ -1,6 +1,29 @@
 # Film examples
 
-## Before and after
+## When the sprocket holes are outside the scan
+
+### A hillside scene with rounded corners
+
+This five-second excerpt uses the full 3656 × 3112 frame as supplied, including the preview watermark. The top and left aperture edges stay visible while the two figures move. FilmGate tracked those two edges for 120 frames at 24 fps.
+
+Across the shot, the lower edge drifted through 17.6 pixels vertically before correction and 7.3 pixels after. The change is smaller at the right edge. On the hillside itself, vertical movement from one frame to the next fell from 2.3 to 0.9 pixels at the 95th percentile.
+
+![Full archive preview and a detail of the lower aperture edge](../assets/examples/hillside-aperture.webp)
+
+[Play the comparison](../assets/examples/hillside-aperture.mp4) · [Aperture settings](../presets/hillside-aperture.json)
+
+
+### *Tacna–Arica* without the perforations
+
+We took frames 360–471 of reel 2 and removed 240 pixels from each side of the 2048 × 1556 scan. Both sides of the comparison start with that same 1568 × 1556 crop. The shot plays at 16 fps.
+
+FilmGate measured three sections of the lower printed line and corrected vertical movement. Watch the roofs. Across all 111 consecutive frame pairs, the upper line’s vertical jump went from 46.8 to 3.2 pixels at the 95th percentile. The buildings went from 45.7 to 2.0 pixels by the same measure. The full frame shows the exposed border after the shift.
+
+![Street scene with a detail of the upper frame line](../assets/examples/tacna-arica-frame-line.webp)
+
+[Play the comparison](../assets/examples/tacna-arica-frame-line.mp4) · [Tracking settings for this crop](../presets/tacna-cropped-frame-line.json)
+
+## Tracking perforations
 
 Both clips play at the original 24 frames per second. The top row shows the
 full scan. The lower row shows the same crop on both sides, one source pixel
@@ -62,7 +85,7 @@ an intertitle and the start of a street shot. Read it from left to right.
 | *Miss Universo*, 16 mm colour | Rounded aperture corners | Frame edges ([preset](../presets/aperture-edges-16mm.json)) | Clearly steadier horizontally |
 | *El Tinterillo*, 16 mm | The print bends, so top and bottom perforations drift up to 6 px apart | Perforations with continuity on ([preset](../presets/perforations-xy-16mm.json)) | Continuity solves the frames where the marks disagree instead of dropping them, which removes the jumps this caused |
 | Wong family films, Regular 8 | Holes vary 2–10 px from frame to frame | Perforations, vertical only ([preset](../presets/perforations-y-regular-8mm.json)) | Vertical weave removed. There is no clean feature to measure here, so judge by eye. Keep the strength at 1. |
-| WWII archive excerpts, 16 mm and 35 mm ([HISTORIAN dataset](https://github.com/dahe-cvl/historian_dataset)) | No usable perforations | Frame line for vertical, printed side edges for horizontal ([preset](../presets/frame-line-y-picture-edge-x.json)) | Horizontal movement reduced on all five clips (for example 1.15 → 0.52 px); vertical about the same |
+| WWII archive excerpts, 16 mm and 35 mm ([HISTORIAN dataset](https://github.com/dahe-cvl/historian_dataset)) | Narrow picture borders | Frame line for vertical, printed side edges for horizontal ([preset](../presets/frame-line-y-picture-edge-x.json)) | Horizontal movement reduced on all five clips (for example 1.15 → 0.52 px); vertical about the same |
 | *Rebelión de las tapadas*, 35 mm cut reel | Shots printed at different positions | Per-shot reference ([preset](../presets/cut-reel-per-shot-reference.json)) | Inside the street shot 2.9 → 2.2 px, largest step 14.9 → 6.9 px. Each shot keeps its own framing. |
 | 35 mm archive file, 1440×1080 | Very little weave, small perforations | `"exterior_mark_gain": "auto"` ([preset](../presets/low-weave-auto-strength.json)) | Left as steady as the source (0.8 px). At full strength the marks' own noise would have added movement (2.8 px). |
 | *Rosaura*, 35 mm | Perforations partly cropped by the scanner | Two partial perforations ([preset](../presets/cropped-perforations-35mm.json)) | Untracked picture side edge 4.5 → 2.3 px, while the camera pans |
