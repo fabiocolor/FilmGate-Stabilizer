@@ -1,5 +1,15 @@
 # Film examples
 
+## Ellis Island landing
+
+The Library of Congress transfer of this 1903 film retains a narrow, uneven black strip along the bottom. FilmGate followed the boundary between that strip and the picture. The passengers and the gangway were outside the area used for tracking. [Library of Congress film record](https://www.loc.gov/item/00694367/)
+
+The comparison shows frames 1480–1575 of the supplied 1440 × 1080 transfer at its encoded 24 fps. Both sides show the full frame. Watch the railings above the passengers. About half a second in, the railings jump up by 51.9 pixels and then back down by 52.5 pixels two frames later. With FilmGate enabled, those same jumps measure 1.7 and 5.1 pixels. Across all 95 consecutive frame pairs, the 95th percentile of vertical movement fell from 10.2 to 5.7 pixels. Smaller jumps remain.
+
+![Ellis Island landing, full frame before and after](../assets/examples/ellis-island-lower-edge.webp)
+
+[Play the comparison](../assets/examples/ellis-island-lower-edge.mp4) · [Lower frame edge settings](../presets/ellis-island-lower-edge.json)
+
 ## Tracking a visible aperture
 
 ### A hillside scene with rounded corners

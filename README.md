@@ -4,6 +4,14 @@ FilmGate Stabilizer corrects gate weave in overscanned film. Choose a part of th
 
 ## Before and after
 
+### Ellis Island landing
+
+A narrow strip of the lower frame edge survives in this transfer. There are no visible sprocket holes. FilmGate follows that strip vertically while the passengers step onto the dock. Watch the horizontal railings above them about half a second in, when the whole frame jumps.
+
+![Full frames of the Ellis Island transfer with the plugin bypassed and enabled](assets/examples/ellis-island-lower-edge.webp)
+
+[Play the four-second comparison](assets/examples/ellis-island-lower-edge.mp4) · [Source and settings](docs/EXAMPLES.md#ellis-island-landing)
+
 ### A moving shot on a 35 mm trailer
 
 In *La muralla verde*, a man crosses the frame while the top of the picture bobs up and down. The analyzer follows two perforations. Watch the upper frame line in the detail view and the movement of the man in the full picture.
