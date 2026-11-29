@@ -24,26 +24,26 @@ Watch the rim of the whistle. Horizontal movement of the whistle and roof fell f
 
 [Play the five-second comparison](../assets/examples/steam-whistle-right-edge.mp4) · [Right-edge preset](../presets/steam-whistle-right-edge.json) · [Original transfer](https://tile.loc.gov/storage-services/service/mbrs/westhpp/2207/2207.mp4)
 
-### An upper frame line for vertical weave
+### A picture edge on a colour print
 
-In *Las Modelos*, part of the perforations is visible on the far left. A bright strip from the neighbouring frame runs above the main picture. Choose **Top**, set the surround to **Bright** and correct **Vertical** movement. Place the search area along the straight section between the rounded corners. This preset allows 44 pixels above and below the reference edge.
+In *Al son de los diablos*, dancers in devil masks cross a street on 16 mm colour film. The picture drifts from side to side. Its right edge meets the clear film base, so choose **Right**, set the surround to **Bright** and correct **Horizontal** movement. Keep the search area between the frame lines. This preset allows 48 pixels either side of the reference edge.
 
-![The search area crosses the upper printed frame line. The portrait on the wall is circled.](../assets/examples/las-modelos-upper-frame-line-setup.jpg)
+![The search area follows the right edge of the picture. The window of the white house is circled.](../assets/examples/al-son-de-los-diablos-right-edge-setup.jpg)
 
-Watch the portrait on the wall as the performer turns. About 1.4 seconds in, the portrait jumps up by 16.3 pixels in the source. The same jump measures 0.6 pixels with FilmGate enabled. Across all 119 frame pairs, its vertical movement fell from 7.2 to 2.0 pixels at the 95th percentile.
+Watch the window of the white house as the dancers pass. The thin dark border on the left of the picture, which the analyzer does not measure, moved 5.0 pixels between frames in the scan and 1.5 pixels with FilmGate enabled (95th percentile, all 119 frame pairs). Its largest jump, about 3.5 seconds in, fell from 8.5 to 4.2 pixels.
 
-[Play the five-second comparison](../assets/examples/las-modelos-upper-frame-line.mp4) · [Upper frame-line preset](../presets/las-modelos-upper-frame-line.json)
+[Play the five-second comparison](../assets/examples/al-son-de-los-diablos-right-edge.mp4) · [Right picture-edge preset](../presets/al-son-de-los-diablos-right-edge.json)
 
 ### Run the examples
 
-Copy the matching preset to your working folder. Both clips play at the supplied 24 fps. Use the analyzer commands below with the full Library of Congress file or the full *Las Modelos* sample, respectively. Set up the [installed analyzer](USER_GUIDE.md#analyzer-setup) first.
+Copy the matching preset to your working folder. Both clips play at the supplied 24 fps. Use the first command with the full Library of Congress file. The second shows the settings used for *Al son de los diablos*; use it as a model for your own colour scan. Set up the [installed analyzer](USER_GUIDE.md#analyzer-setup) first.
 
 ```sh
 python3 film_gate_stabilizer.py --input 2207.mp4 --config steam-whistle-right-edge.json --start 204 --length 120 --reference 60 --output steam-analysis
-python3 film_gate_stabilizer.py --input "LM-Las Modelos-Muestra.mov" --config las-modelos-upper-frame-line.json --start 182 --length 120 --reference 60 --output modelos-analysis
+python3 film_gate_stabilizer.py --input al-son-de-los-diablos.mov --config al-son-de-los-diablos-right-edge.json --start 4519 --length 120 --reference 60 --output diablos-analysis
 ```
 
-In Resolve, trim to the same source frames (204–323 or 182–301, counting from zero). Add **FilmGate Stabilizer** before resizing. Open **Scan Analysis File** and select `FilmGateStabilizer.ofx.txt` from the output folder. In a Fusion composition whose first rendered frame is 0, use **Use Frame Numbers** and set **Tracking Frame Offset** to **1**.
+In Resolve, trim to the same source frames (204–323 or 4519–4638, counting from zero). Add **FilmGate Stabilizer** before resizing. Open **Scan Analysis File** and select `FilmGateStabilizer.ofx.txt` from the output folder. In a Fusion composition whose first rendered frame is 0, use **Use Frame Numbers** and set **Tracking Frame Offset** to **1**.
 
 For your own scan, change the preset coordinates to fit its original resolution and choose a search range wide enough to cover the largest movement you see. Preview a detail away from the measured edge to check the result.
 

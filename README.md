@@ -14,7 +14,7 @@ A narrow strip of the lower frame edge survives in this transfer. There are no v
 
 ### Using a surviving film edge
 
-Follow the right edge of a steam-whistle scan to correct sideways weave, then follow the upper frame line in *Las Modelos* to correct a vertical jump. Each example shows where to place the search area before playing the full frames side by side.
+Follow the right edge of a steam-whistle scan to correct sideways weave, then follow the right edge of the colour picture in *Al son de los diablos* to steady a street dance. Each example shows where to place the search area before playing the full frames side by side.
 
 [Watch the 32-second walkthrough](assets/examples/using-a-surviving-film-edge.mp4) · [Follow along with the settings](docs/EXAMPLES.md#using-a-surviving-film-edge)
 
