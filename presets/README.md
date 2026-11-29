@@ -17,6 +17,8 @@ does.
 | [perforations-dark-scene](perforations-dark-scene.json) | 16 mm night scene, 2368×1712 | Marks on perforations |
 | [perforations-y-regular-8mm](perforations-y-regular-8mm.json) | Regular 8, 4096×3112, worn holes | Marks on perforations, vertical only |
 | [cropped-perforations-35mm](cropped-perforations-35mm.json) | 35 mm, 4K, perforations partly cropped | Marks on two partial perforations |
+| [steam-whistle-right-edge](steam-whistle-right-edge.json) | 1440 × 1080 transfer with a dark right margin | Right edge above the roof, horizontal only |
+| [las-modelos-upper-frame-line](las-modelos-upper-frame-line.json) | 2048 × 1536 scan with a bright strip above the picture | Upper printed frame line, vertical only |
 | [ellis-island-lower-edge](ellis-island-lower-edge.json) | 1440 × 1080 Ellis Island transfer with a narrow strip below the picture | Lower frame edge, vertical only |
 | [hillside-aperture](hillside-aperture.json) | Rounded aperture in a 3656×3112 scan with no visible perforations | Top and left edges |
 | [printed-frame-line-y](printed-frame-line-y.json) | 35 mm print, 2048×1556, picture moves against the perforations | Marks on the frame line, vertical only |

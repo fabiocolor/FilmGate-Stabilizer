@@ -12,6 +12,12 @@ A narrow strip of the lower frame edge survives in this transfer. There are no v
 
 [Play the four-second comparison](assets/examples/ellis-island-lower-edge.mp4) · [Source and settings](docs/EXAMPLES.md#ellis-island-landing)
 
+### Using a surviving film edge
+
+Follow the right edge of a steam-whistle scan to correct sideways weave, then follow the upper frame line in *Las Modelos* to correct a vertical jump. Each example shows where to place the search area before playing the full frames side by side.
+
+[Watch the 32-second walkthrough](assets/examples/using-a-surviving-film-edge.mp4) · [Follow along with the settings](docs/EXAMPLES.md#using-a-surviving-film-edge)
+
 ### A moving shot on a 35 mm trailer
 
 In *La muralla verde*, a man crosses the frame while the top of the picture bobs up and down. The analyzer follows two perforations. Watch the upper frame line in the detail view and the movement of the man in the full picture.
