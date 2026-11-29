@@ -1,0 +1,140 @@
+--[[
+FilmGateStabilizerShift: shifts the picture by a subpixel amount using a long windowed sinc
+(Lanczos) filter on the GPU, matching FilmGate Stabilizer's OFX renderer. Fusion's built-in
+Transform filters are shorter and soften film grain (Lanczos keeps ~0.93 detail on a grainy 4K
+scan; 32-lobe sinc keeps ~0.997).
+
+Install: copy to Fusion's Fuses folder and restart DaVinci Resolve.
+  Linux    ~/.local/share/DaVinciResolve/Fusion/Fuses/
+  macOS    ~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Fuses/
+  Windows  %APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Fuses\
+Import_FilmGateStabilizer.lua then uses it automatically instead of a standard Transform.
+]]
+
+FuRegisterClass("FilmGateStabilizerShift", CT_Tool, {
+	REGS_Category = "FabioColor",
+	REGS_OpIconString = "FGS",
+	REGS_OpDescription = "FilmGate Stabilizer windowed-sinc shift",
+	REG_NoMotionBlurCtrls = true,
+	REG_NoObjMatCtrls = true,
+})
+
+ShiftParams = [[
+	float taps[64];
+	int n;
+	int first;
+	int base[2];
+	int axis;
+	int size[2];
+]]
+
+ShiftSource = [[
+__KERNEL__ void ShiftKernel(__CONSTANTREF__ ShiftParams *params, __TEXTURE2D__ src, __TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->size[0] && y < params->size[1])
+	{
+		int sx = x + params->base[0];
+		int sy = y + params->base[1];
+		float4 sum = to_float4(0.0f, 0.0f, 0.0f, 0.0f);
+		if (sx >= 0 && sx < params->size[0] && sy >= 0 && sy < params->size[1])
+		{
+			for (int k = 0; k < params->n; k++)
+			{
+				int o = params->first + k;
+				float4 v;
+				if (params->axis == 0)
+					v = _tex2DVecN(src, (float)(sx + o), (float)sy, 15);
+				else
+					v = _tex2DVecN(src, (float)sx, (float)(sy + o), 15);
+				sum += v * params->taps[k];
+			}
+		}
+		_tex2DVec4Write(dst, x, y, sum);
+	}
+}
+]]
+
+function Create()
+	InCenter = self:AddInput("Center", "Center", {
+		LINKID_DataType = "Point",
+		INPID_InputControl = "OffsetControl",
+		INPID_PreviewControl = "CrosshairControl",
+		INP_DefaultX = 0.5,
+		INP_DefaultY = 0.5,
+	})
+	InLobes = self:AddInput("Resampling Lobes", "Lobes", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Integer = true,
+		INP_Default = 32,
+		INP_MinAllowed = 2,
+		INP_MaxAllowed = 32,
+	})
+	InImage = self:AddInput("Input", "Input", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+	OutImage = self:AddOutput("Output", "Output", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+end
+
+local function lanczos(t, lobes)
+	if math.abs(t) < 1e-9 then return 1 end
+	if math.abs(t) >= lobes then return 0 end
+	local a = math.pi*t
+	return math.sin(a)*math.sin(a/lobes)/(a*a/lobes)
+end
+
+local function taps(first, lobes, fraction, sign)
+	local w, total = {}, 0
+	for k = 0, 2*lobes-1 do
+		w[k] = lanczos(first+k+sign*fraction, lobes)
+		total = total+w[k]
+	end
+	for k = 0, 2*lobes-1 do w[k] = w[k]/total end
+	return w
+end
+
+local function pass(req, src, dst, axis, base, first, w, n, width, height)
+	local node = DVIPComputeNode(req, "ShiftKernel", ShiftSource, "ShiftParams", ShiftParams)
+	if not node then return false end
+	local params = node:GetParamBlock(ShiftParams)
+	for k = 0, n-1 do params.taps[k] = w[k] end
+	params.n = n
+	params.first = first
+	params.base[0] = axis == 0 and base or 0
+	params.base[1] = axis == 1 and base or 0
+	params.axis = axis
+	params.size[0] = width
+	params.size[1] = height
+	node:SetParamBlock(params)
+	node:AddInput("src", src)
+	node:AddOutput("dst", dst)
+	return node:RunSession(req)
+end
+
+function Process(req)
+	local src = InImage:GetValue(req)
+	if req:IsPreCalc() then
+		OutImage:Set(req, Image({IMG_Like = src, IMG_NoData = true}))
+		return
+	end
+	local center = InCenter:GetValue(req)
+	local lobes = math.floor(InLobes:GetValue(req).Value+.5)
+	local width, height = src.DataWindow:Width(), src.DataWindow:Height()
+	local dx = (center.X-0.5)*src.Width
+	local dy = (0.5-center.Y)*src.Height
+	local ix, iy = math.floor(dx), math.floor(dy)
+	local fx, fy = dx-ix, dy-iy
+	local tmp = Image({IMG_Like = src})
+	local out = Image({IMG_Like = src})
+	local ok = pass(req, src, tmp, 0, -ix, -lobes, taps(-lobes, lobes, fx, 1), 2*lobes, width, height)
+	ok = ok and pass(req, tmp, out, 1, iy, 1-lobes, taps(1-lobes, lobes, fy, -1), 2*lobes, width, height)
+	if not ok then
+		error("FilmGateStabilizerShift: GPU processing failed")
+	end
+	OutImage:Set(req, out)
+end

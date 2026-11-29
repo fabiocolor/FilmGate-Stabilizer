@@ -1,0 +1,81 @@
+{
+  "gate_box": [
+    270,
+    240,
+    1770,
+    1270
+  ],
+  "tracked_edges": [],
+  "stabilize_axes": "y",
+  "border_tone": "dark",
+  "film_margin_patches": [
+    [
+      250,
+      1355,
+      650,
+      1395
+    ],
+    [
+      700,
+      1355,
+      1100,
+      1395
+    ],
+    [
+      1150,
+      1355,
+      1550,
+      1395
+    ]
+  ],
+  "sprocket_search": [
+    4,
+    75
+  ],
+  "sprocket_tolerance": 3.0,
+  "max_correction": 112,
+  "exterior_mark_patches_x": [
+    [
+      174,
+      280,
+      224,
+      680
+    ],
+    [
+      174,
+      780,
+      224,
+      1180
+    ],
+    [
+      1814,
+      280,
+      1864,
+      680
+    ],
+    [
+      1814,
+      780,
+      1864,
+      1180
+    ]
+  ],
+  "exterior_mark_search_x": [
+    36,
+    4
+  ],
+  "exterior_mark_recentre": true,
+  "exterior_mark_shots": [
+    [
+      0,
+      20
+    ],
+    156,
+    353,
+    544,
+    560,
+    683,
+    971
+  ],
+  "exterior_mark_picture_fallback": true
+}

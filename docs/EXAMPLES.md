@@ -1,0 +1,90 @@
+# Film examples
+
+## Before and after
+
+Both clips play at the original 24 frames per second. The top row shows the
+full scan. The lower row shows the same crop on both sides, one source pixel
+per video pixel when viewed at the file's native size. For each clip, Resolve
+Studio 21.1.1 rendered the same frames twice, with the effect bypassed and
+then enabled. There is no added shake, zoom or smoothing.
+
+| Scan | Excerpt (first source frame is 0) | Tracking marks | Movement before → after |
+|---|---|---|---|
+| *La muralla verde*, 35 mm trailer, 4096 × 3072 | 1488–1583, 4 seconds | Two perforations, vertical correction | Upper frame line, 15.8 → 2.1 px |
+| *Al son de los diablos*, 16 mm night scene, 2368 × 1712 | 2712–2831, 5 seconds | Two left perforations, horizontal and vertical correction | Right picture edge, 4.0 → 1.1 px |
+
+The measurement uses an edge outside the tracking rectangles. It is the 95th
+percentile of the absolute movement between consecutive frames in the full-size
+render. All 95 frame pairs in the trailer and all 119 in the dance are included.
+
+### *La muralla verde*
+
+The upper frame line jumps while the man and passing traffic move through the
+shot. The two tracking rectangles sit on perforations to the left of the
+soundtrack. The faded colour is present in the scan.
+
+![Trailer scan and upper frame line before and after](../assets/examples/la-muralla-verde.webp)
+
+[Play the comparison](../assets/examples/la-muralla-verde.mp4) · [Use this preset](../presets/trailer-35mm-perforations-y.json)
+
+### *Al son de los diablos*
+
+The dark sky makes the picture boundary hard to follow in parts of the shot.
+The perforations stay visible while the dancers cross the frame. Four frames
+used estimates from the other measurements. The analyzer lists them in
+`review.txt`.
+
+![Night scene and right picture edge before and after](../assets/examples/al-son-de-los-diablos.webp)
+
+[Play the comparison](../assets/examples/al-son-de-los-diablos.mp4) · [Use this preset](../presets/perforations-dark-scene.json)
+
+### *Tacna-Arica*, 35 mm silent print
+
+For larger slips, this earlier example uses the perforation strip and printed
+frame lines. The time slice follows a single column through 300 frames spanning
+an intertitle and the start of a street shot. Read it from left to right.
+
+![Tacna-Arica before and after](../assets/examples/tacna-arica.gif)
+
+![Time slice through the intertitle and street shot](../assets/examples/tacna-arica-slice.jpg)
+
+[Perforation-strip preset](../presets/silent-35mm-print-perforation-strip.json)
+
+## Footage it handles
+
+| Footage | What makes it hard | Setup | Result |
+|---|---|---|---|
+| *Tacna-Arica*, 35 mm silent print, full reel | Slips of up to 200 px; picture moves against the perforations | Marks on the printed frame line, separate horizontal marks, named shots, recentring and picture fallback ([preset](../presets/slipping-print-full-reel.json)) | Every shot stabilized except the first three frames of the reel |
+| *La muralla verde*, 35 mm trailer | Vertical weave | Two perforations | Upper frame line 15.8 → 2.1 px in the excerpt above |
+| *Al son de los diablos*, 16 mm, night dance | Black sky runs into the frame line | Perforations ([preset](../presets/perforations-dark-scene.json)) | Right edge 4.0 → 1.1 px in the excerpt above |
+| *La Venus Negra*, 16 mm, dancer on a black stage | Black picture meets the dark film margin | Perforations | Already steady (1.0 px); left unchanged, no frame thrown |
+| *The Frontier Experience*, portrait against black | Rounded corners, dark background | Perforations, vertical only | Already steady (1.2 px); left unchanged |
+| *Miss Universo*, 16 mm colour | Rounded aperture corners | Frame edges ([preset](../presets/aperture-edges-16mm.json)) | Clearly steadier horizontally |
+| *El Tinterillo*, 16 mm | The print bends, so top and bottom perforations drift up to 6 px apart | Perforations with continuity on ([preset](../presets/perforations-xy-16mm.json)) | Continuity solves the frames where the marks disagree instead of dropping them, which removes the jumps this caused |
+| Wong family films, Regular 8 | Holes vary 2–10 px from frame to frame | Perforations, vertical only ([preset](../presets/perforations-y-regular-8mm.json)) | Vertical weave removed. There is no clean feature to measure here, so judge by eye. Keep the strength at 1. |
+| WWII archive excerpts, 16 mm and 35 mm ([HISTORIAN dataset](https://github.com/dahe-cvl/historian_dataset)) | No usable perforations | Frame line for vertical, printed side edges for horizontal ([preset](../presets/frame-line-y-picture-edge-x.json)) | Horizontal movement reduced on all five clips (for example 1.15 → 0.52 px); vertical about the same |
+| *Rebelión de las tapadas*, 35 mm cut reel | Shots printed at different positions | Per-shot reference ([preset](../presets/cut-reel-per-shot-reference.json)) | Inside the street shot 2.9 → 2.2 px, largest step 14.9 → 6.9 px. Each shot keeps its own framing. |
+| 35 mm archive file, 1440×1080 | Very little weave, small perforations | `"exterior_mark_gain": "auto"` ([preset](../presets/low-weave-auto-strength.json)) | Left as steady as the source (0.8 px). At full strength the marks' own noise would have added movement (2.8 px). |
+| *Rosaura*, 35 mm | Perforations partly cropped by the scanner | Two partial perforations ([preset](../presets/cropped-perforations-35mm.json)) | Untracked picture side edge 4.5 → 2.3 px, while the camera pans |
+
+## Where it does not help yet
+
+- **Dark scans with tight borders and no perforations.** When the only
+  physical feature is a faint picture edge that merges into a dark border, little weave may be removed. Check the result at playback speed.
+- **Scans cropped inside the picture.** Nothing on the film is visible to
+  measure. Use a picture-based stabilizer.
+- **Rotation, scale changes and warping.** Only horizontal and vertical
+  movement is corrected. Rotation and uniform scale from two marks is
+  available as an experimental setting.
+
+## Making your own comparison
+
+```sh
+python3 tools/make_comparison.py original.mov stabilized.mov out/myclip \
+    --start 100 --frames 48 --slice-x 1024 --log
+```
+
+This writes `out/myclip.gif` (side by side) and `out/myclip-slice.png` (time
+slice). Use `--slice-range` to enlarge a narrow band around an edge, `--crop` to
+show part of the frame and `--log` for Cineon or ACEScct scans. Render the
+stabilized clip from your host, or with `python3 render.py ANALYSIS_DIR OUT_DIR`.

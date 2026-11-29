@@ -1,0 +1,95 @@
+#pragma once
+#include "gatelock_core.h"
+#include <mutex>
+
+namespace gatelock {
+
+// Two one-dimensional samples implement the inverse map about the mark midpoint.
+// First sample source Y as a function of source X and output Y, then sample the
+// intermediate image horizontally. Coordinates are top-down pixel centres.
+struct Similarity {
+  float xx, xy, xOffset, yx, yy, yOffset;
+  Similarity(const Frame& f, const Analysis& a, double scale) {
+    const double px = (a.pivot[0]+.5)*scale-.5, py = (a.pivot[1]+.5)*scale-.5;
+    const double u = f.inverseA, v = f.inverseB;
+    const double c = (1-u)*px+v*py-f.dx*scale, d = (1-u)*py-v*px-f.dy*scale;
+    xx = float(u);
+    xy = float(-v);
+    xOffset = float(c);
+    yx = float(v/u);
+    yy = float(u+v*v/u);
+    yOffset = float(d-v*c/u);
+  }
+};
+
+constexpr int kSimilarityPhases = 2048;
+
+static inline const std::vector<float>& similarityTaps(int lobes) {
+  static struct {
+    std::mutex mutex;
+    std::array<std::vector<float>, 33> tables;
+  } cache;
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  auto& table = cache.tables[lobes];
+  if (table.empty()) {
+    std::vector<float> weightsByPhase;
+    weightsByPhase.reserve(size_t(kSimilarityPhases+1)*2*lobes);
+    for (int i=0; i<=kSimilarityPhases; ++i) {
+      const auto weights = taps(double(i)/kSimilarityPhases, lobes);
+      weightsByPhase.insert(weightsByPhase.end(), weights.begin(), weights.end());
+    }
+    table.swap(weightsByPhase);
+  }
+  return table;
+}
+
+inline const float* similarityWeights(const float* table, float sample, int center, int lobes) {
+  const int phase = int((center-sample)*kSimilarityPhases+.5f);
+  return table + size_t(phase)*2*lobes;
+}
+
+template <class SrcRow, class DstRow>
+void similarityInto(SrcRow srcRow, DstRow dstRow, int w, int h, int channels, bool opaque,
+                    const Similarity& m, int lobes, bool opaqueBorder) {
+  const int span = w+2*lobes;
+  const auto* table = similarityTaps(lobes).data();
+  std::vector<float> middle(size_t(span)*h*channels);
+  parallel(h, [&](int start, int end) {
+    for (int y=start; y<end; ++y) {
+      float* row = middle.data()+size_t(y)*span*channels;
+      for (int j=0; j<span; ++j) {
+        const int x = j-lobes, srcX = reflect101(x,w);
+        const float sy = m.yx*x+m.yy*y+m.yOffset;
+        const int center = int(std::ceil(sy));
+        const float* weights = similarityWeights(table, sy, center, lobes);
+        float* out = row+size_t(j)*channels;
+        for (int k=0; k<2*lobes; ++k) {
+          const float* in = srcRow(reflect101(center-lobes+k,h))+size_t(srcX)*channels;
+          for (int c=0; c<channels; ++c) out[c] += weights[k]*in[c];
+        }
+      }
+    }
+  });
+  parallel(h, [&](int start, int end) {
+    for (int y=start; y<end; ++y) {
+      const float* row = middle.data()+size_t(y)*span*channels;
+      for (int x=0; x<w; ++x) {
+        float* out = dstRow(y)+size_t(x)*channels;
+        std::fill_n(out, channels, 0.f);
+        const float sx = m.xx*x+m.xy*y+m.xOffset, sy = m.yx*sx+m.yy*y+m.yOffset;
+        const bool covered = sx>=-.5f && sx<w-.5f && sy>=-.5f && sy<h-.5f;
+        if (covered) {
+          const int center = int(std::ceil(sx));
+          const float* weights = similarityWeights(table, sx, center, lobes);
+          for (int k=0; k<2*lobes; ++k) {
+            const float* in = row+size_t(center+k)*channels;
+            for (int c=0; c<channels; ++c) out[c] += weights[k]*in[c];
+          }
+        }
+        if (opaque) out[3] = covered || opaqueBorder ? 1.f : 0.f;
+      }
+    }
+  });
+}
+
+}  // namespace gatelock

@@ -1,0 +1,37 @@
+{
+  "gate_box": [
+    200,
+    208,
+    1836,
+    1368
+  ],
+  "search_range": [
+    28,
+    32
+  ],
+  "slip_recovery_range": [
+    56,
+    64
+  ],
+  "border_tone": [
+    "bright",
+    "dark"
+  ],
+  "edge_fallback": "use_visible_edges",
+  "allow_single_axis": true,
+  "grain_averaging": 8,
+  "refinement_window": 8,
+  "max_spread": 8.0,
+  "per_shot_gate_size": true,
+  "bridge_gaps": 3,
+  "min_visible_edge": 0.3,
+  "max_correction": 256,
+  "sprocket_strip": [
+    20,
+    0,
+    145,
+    1556
+  ],
+  "sprocket_pitch": 320,
+  "shot_sprocket_registration": true
+}

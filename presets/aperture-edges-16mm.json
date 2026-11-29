@@ -1,0 +1,14 @@
+{
+  "gate_box": [54, 31, 2013, 1432],
+  "search_range": [20, 12],
+  "border_tone": "dark",
+  "edge_fallback": "use_visible_edges",
+  "allow_single_axis": true,
+  "grain_averaging": 8,
+  "refinement_window": 6,
+  "max_spread": 5.0,
+  "per_shot_gate_size": true,
+  "bridge_gaps": 3,
+  "min_visible_edge": 0.3,
+  "max_correction": 24
+}

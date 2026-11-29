@@ -1,0 +1,272 @@
+// Contract host for the scenario matrix. Shares suite stubs with the legacy smoke host,
+// but dynamically loads the separately built plugin, like an application does.
+#define main legacy_smoke_main
+#include "host_test.cpp"
+#undef main
+#include <filesystem>
+#include <functional>
+#ifdef __APPLE__
+#import <Metal/Metal.h>
+#endif
+thread_local bool cancelled = false;
+std::function<void(OfxImageClipHandle,OfxTime)> beforeImage;
+OfxStatus reentrantImage(OfxImageClipHandle c, OfxTime t, const OfxRectD* r, OfxPropertySetHandle* p) {
+  if (beforeImage) beforeImage(c,t);
+  return clipGetImage(c,t,r,p);
+}
+int abortRender(OfxImageEffectHandle) { return cancelled ? 1 : 0; }
+
+int main(int argc, char** argv) {
+  verify(argc == 3 || argc == 4, "scenario_host PLUGIN CASE_DIRECTORY [cuda]");
+  const bool gpu = argc == 4 && std::string(argv[3]) == "cuda";
+#ifdef __APPLE__
+  const bool metalGpu = argc == 4 && std::string(argv[3]) == "metal";
+  id<MTLDevice> metalDevice = metalGpu ? MTLCreateSystemDefaultDevice() : nil;
+  id<MTLCommandQueue> metalQueue = [metalDevice newCommandQueue];
+  std::map<TestImage*, id<MTLBuffer>> metalImages;
+#endif
+  gatelock::cuda::CUcontext gpuContext = nullptr;
+  std::map<TestImage*, gatelock::cuda::CUdeviceptr> deviceImages;
+  if (gpu) {
+    verify(gatelock::cuda::driver().ok, "CUDA driver initialization");
+#ifdef _WIN32
+    auto cudaLib = GetModuleHandleA("nvcuda.dll");
+    auto create = reinterpret_cast<int(GL_CUDA_API*)(gatelock::cuda::CUcontext*, unsigned, int)>(GetProcAddress(cudaLib, "cuCtxCreate_v2"));
+#else
+    auto cudaLib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    auto create = reinterpret_cast<int(*)(gatelock::cuda::CUcontext*, unsigned, int)>(dlsym(cudaLib, "cuCtxCreate_v2"));
+#endif
+    verify(create && create(&gpuContext, 0, 0) == 0, "create owned CUDA test context on device 0");
+  }
+  const std::string root = argv[2];
+  std::ifstream spec(root + "/case.txt");
+  int w, h, c, n, sign, padding, ox, oy, mode, offset, lobes, statusWant, warningWant, repeats, declared;
+  double scale;
+  spec >> w >> h >> c >> n >> sign >> padding >> ox >> oy >> mode >> offset >> lobes >> statusWant >> warningWant >> repeats >> declared >> scale;
+  verify(bool(spec), "case metadata");
+  std::string field, depth;
+  spec >> field >> depth;
+  std::vector<double> times(n);
+  for (auto& t : times) spec >> t;
+  const size_t frameSize = size_t(w) * h * c;
+  const auto source = readRaw((root + "/source.f32").c_str(), frameSize * n);
+  auto expected = readRaw((root + "/expected.f32").c_str(), frameSize * n);
+  propertySuite = {pSetPointer, pSetString, pSetDouble, pSetInt, nullptr, nullptr, pSetDoubleN, pSetIntN,
+                   pGetPointer, pGetString, pGetDouble, pGetInt, nullptr, nullptr, pGetDoubleN, pGetIntN, nullptr, nullptr};
+  parameterSuite.paramDefine = paramDefine;
+  parameterSuite.paramGetHandle = paramGetHandle;
+  parameterSuite.paramGetValueAtTime = paramGetValueAtTime;
+  effectSuite.getPropertySet = getPropertySet;
+  effectSuite.getParamSet = getParamSet;
+  effectSuite.clipDefine = clipDefine;
+  effectSuite.clipGetHandle = clipGetHandle;
+  effectSuite.clipGetPropertySet = clipGetPropertySet;
+  effectSuite.clipGetImage = reentrantImage;
+  effectSuite.clipReleaseImage = clipReleaseImage;
+  effectSuite.abort = abortRender;
+  messageSuite.setPersistentMessage = setPersistent;
+  messageSuite.clearPersistentMessage = clearPersistent;
+#ifdef _WIN32
+  auto lib = LoadLibraryA(argv[1]);
+  auto getter = lib ? reinterpret_cast<OfxPlugin*(*)(int)>(GetProcAddress(lib, "OfxGetPlugin")) : nullptr;
+#else
+  auto lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  auto getter = lib ? reinterpret_cast<OfxPlugin*(*)(int)>(dlsym(lib, "OfxGetPlugin")) : nullptr;
+#endif
+  verify(getter != nullptr, "load actual plugin binary");
+  Props hostProps;
+  pSetString(H(hostProps), kOfxPropName, 0, "GateLock scenario contract host");
+  OfxHost provider{H(hostProps), fetchSuite};
+  OfxPlugin* plugin = getter(0);
+  plugin->setHost(&provider);
+  verify(plugin->mainEntry(kOfxActionLoad, nullptr, nullptr, nullptr) == kOfxStatOK, "load");
+  Effect effect;
+  auto handle = reinterpret_cast<OfxImageEffectHandle>(&effect);
+  Props context;
+  pSetString(H(context), kOfxImageEffectPropContext, 0, kOfxImageEffectContextFilter);
+  verify(plugin->mainEntry(kOfxActionDescribe, handle, nullptr, nullptr) == kOfxStatOK, "describe");
+  verify(plugin->mainEntry(kOfxImageEffectActionDescribeInContext, handle, H(context), nullptr) == kOfxStatOK, "context");
+  verify(plugin->mainEntry(kOfxActionCreateInstance, handle, nullptr, nullptr) == kOfxStatOK, "create");
+  effect.params["analysis"].text = std::filesystem::exists(root + "/empty_path") ? "" : root + "/analysis.txt";
+  effect.params["matching"].integer = mode;
+  effect.params["offset"].integer = offset;
+  effect.params["lobes"].integer = lobes;
+  effect.params["opaque_border"].integer = std::filesystem::exists(root+"/transparent_border") ? 0 : 1;
+  const int pitch = w * c + padding;
+  auto transfer = [&](TestImage* im, bool upload) {
+    using namespace gatelock::cuda;
+    auto pointer = deviceImages.at(im);
+    ContextScope scope(reinterpret_cast<void*>(pointer));
+    Memcpy2D copy{};
+    copy.srcMemoryType = upload ? kHost : kDevice;
+    copy.dstMemoryType = upload ? kDevice : kHost;
+    copy.srcHost = im->pixels.data(); copy.dstHost = im->pixels.data();
+    copy.srcDevice = pointer; copy.dstDevice = pointer;
+    copy.WidthInBytes = im->pixels.size()*4; copy.Height = 1;
+    copy.srcPitch = copy.dstPitch = copy.WidthInBytes;
+    gatelock::cuda::check(driver().Memcpy2DAsync(&copy, nullptr), "test image copy");
+    gatelock::cuda::check(driver().StreamSynchronize(nullptr), "test image sync");
+  };
+  auto make = [&](const float* pixels) {
+    auto* im = new TestImage();
+    im->pixels.assign(size_t(pitch) * h + 32, -9876.f);
+    float* data = im->pixels.data() + 16 + (sign < 0 ? (h - 1) * pitch : 0);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w * c; ++x)
+        data[(h - 1 - y) * sign * pitch + x] = pixels ? pixels[size_t(y) * w * c + x] : -1234.f;
+    auto p = H(im->props);
+    pSetString(p, kOfxImageEffectPropPixelDepth, 0, depth.c_str());
+    pSetString(p, kOfxImageEffectPropComponents, 0, c == 3 ? kOfxImageComponentRGB : kOfxImageComponentRGBA);
+    int bounds[] = {ox, oy, ox+w, oy+h};
+    pSetIntN(p, kOfxImagePropBounds, 4, bounds);
+    pSetInt(p, kOfxImagePropRowBytes, 0, sign * pitch * 4);
+    pSetPointer(p, kOfxImagePropData, 0, data);
+    if (gpu) {
+      gatelock::cuda::CUdeviceptr pointer;
+      gatelock::cuda::check(gatelock::cuda::driver().MemAlloc(&pointer, im->pixels.size()*4), "test allocation");
+      deviceImages[im] = pointer;
+      transfer(im, true);
+      pSetPointer(p, kOfxImagePropData, 0, reinterpret_cast<void*>(pointer + (data-im->pixels.data())*4));
+    }
+#ifdef __APPLE__
+    if (metalGpu) {
+      verify(sign>0, "Metal native buffers require positive row bytes");
+      auto buffer=[metalDevice newBufferWithBytes:data length:size_t(pitch)*h*4 options:MTLResourceStorageModeShared];
+      verify(buffer!=nil,"allocate native Metal image");metalImages[im]=buffer;
+      pSetPointer(p,kOfxImagePropData,0,(__bridge void*)buffer);
+    }
+#endif
+    pSetString(p, kOfxImagePropField, 0, std::filesystem::exists(root+"/empty_image_field") ? "" : field.c_str());
+    return im;
+  };
+  for (int i = 0; i < n; ++i) {
+    auto t = std::lround(times[i]);
+    effect.source.frames[t] = make(source.data() + frameSize*i);
+    effect.output.frames[t] = make(nullptr);
+    if (std::filesystem::exists(root+"/bad_stride")) pSetInt(H(effect.source.frames[t]->props), kOfxImagePropRowBytes, 0, 4);
+    if (std::filesystem::exists(root+"/different_origin")) {
+      int bounds[] = {ox+1, oy, ox+w+1, oy+h};
+      pSetIntN(H(effect.output.frames[t]->props), kOfxImagePropBounds, 4, bounds);
+    }
+  }
+  double range[] = {*std::min_element(times.begin(), times.end()), *std::max_element(times.begin(), times.end())};
+  pSetDoubleN(H(effect.source.props), kOfxImageEffectPropFrameRange, 2, range);
+  Effect inner;
+  auto innerHandle = reinterpret_cast<OfxImageEffectHandle>(&inner);
+  const bool nested = std::filesystem::exists(root+"/reentrant_source");
+  if (nested) {
+    verify(plugin->mainEntry(kOfxImageEffectActionDescribeInContext,innerHandle,H(context),nullptr)==kOfxStatOK,"inner context");
+    verify(plugin->mainEntry(kOfxActionCreateInstance,innerHandle,nullptr,nullptr)==kOfxStatOK,"inner create");
+    inner.params["analysis"].text=effect.params["analysis"].text;
+    inner.params["opaque_border"].integer=1;
+    inner.params["matching"].integer=1; inner.params["lobes"].integer=32;
+    inner.source.frames=effect.source.frames;
+    for (auto& kv : inner.source.frames) inner.output.frames[kv.first]=make(nullptr);
+    beforeImage = [&](OfxImageClipHandle clip, OfxTime when) {
+      static thread_local bool active=false;
+      if (active || clip != reinterpret_cast<OfxImageClipHandle>(&effect.source)) return;
+      active=true;
+      Props args;
+      pSetDouble(H(args),kOfxPropTime,0,when);
+      double scales[]={scale,scale}; pSetDoubleN(H(args),kOfxImageEffectPropRenderScale,2,scales);
+      int window[]={ox,oy,ox+w,oy+h}; pSetIntN(H(args),kOfxImageEffectPropRenderWindow,4,window);
+      if(gpu) pSetInt(H(args),kGateLockCudaEnabled,0,1);
+#ifdef __APPLE__
+      if(metalGpu) {pSetInt(H(args),"OfxImageEffectPropMetalEnabled",0,1);pSetPointer(H(args),"OfxImageEffectPropMetalCommandQueue",0,(__bridge void*)metalQueue);}
+#endif
+      verify(plugin->mainEntry(kOfxImageEffectActionRender,innerHandle,H(args),nullptr)==kOfxStatOK,"inner reentrant render");
+      active=false;
+    };
+  }
+  if(std::filesystem::exists(root+"/progressive_clips")) {
+    pSetString(H(effect.source.props),kOfxImageClipPropFieldOrder,0,kOfxImageFieldNone);
+    pSetString(H(effect.output.props),kOfxImageClipPropFieldOrder,0,kOfxImageFieldNone);
+  }
+  if(std::filesystem::exists(root+"/interlaced_clips")) pSetString(H(effect.source.props),kOfxImageClipPropFieldOrder,0,kOfxImageFieldLower);
+  double worst = 0;
+  int warnings = 0, bypassed = 0;
+  for (int rep = 0; rep < repeats; ++rep) {
+    if (rep == 1 && std::filesystem::exists(root+"/analysis2.txt")) {
+      const auto stamp = std::filesystem::last_write_time(root+"/analysis.txt");
+      std::filesystem::copy_file(root+"/analysis2.txt", root+"/analysis.txt", std::filesystem::copy_options::overwrite_existing);
+      std::filesystem::last_write_time(root+"/analysis.txt", stamp);
+      expected = readRaw((root+"/expected2.f32").c_str(), frameSize*n);
+    }
+    auto renderOne = [&](int i) {
+      Props args, needed;
+      pSetDouble(H(args), kOfxPropTime, 0, times[i]);
+      double scales[] = {scale, scale};
+      pSetDoubleN(H(args), kOfxImageEffectPropRenderScale, 2, scales);
+      int window[] = {ox, oy, ox+w, oy+h};
+      if (std::filesystem::exists(root+"/partial_window")) ++window[0];
+      pSetIntN(H(args), kOfxImageEffectPropRenderWindow, 4, window);
+      pSetString(H(args), kOfxImageEffectPropFieldToRender, 0, std::filesystem::exists(root+"/action_both") ? kOfxImageFieldBoth : field.c_str());
+      if (gpu) {
+        pSetInt(H(args), kGateLockCudaEnabled, 0, 1);
+        pSetPointer(H(args), kGateLockCudaStream, 0, nullptr);
+      }
+#ifdef __APPLE__
+      if(metalGpu) {pSetInt(H(args),"OfxImageEffectPropMetalEnabled",0,1);pSetPointer(H(args),"OfxImageEffectPropMetalCommandQueue",0,(__bridge void*)metalQueue);}
+#endif
+      renderingTime = std::lround(times[i]);
+      cancelled = rep == 0 && std::filesystem::exists(root+"/cancel_once");
+      plugin->mainEntry(kOfxImageEffectActionGetFramesNeeded, handle, H(args), H(needed));
+      // Simulate Nuke: an undeclared temporal fetch returns the current frame.
+      std::map<long, TestImage*> saved;
+      if (declared) {
+        double r[2] = {times[i], times[i]};
+        pGetDoubleN(H(needed), "OfxImageClipPropFrameRange_Source", 2, r);
+        for (auto& kv : effect.source.frames)
+          if (kv.first < r[0] || kv.first > r[1]) { saved[kv.first] = kv.second; kv.second = effect.source.frames[renderingTime]; }
+      }
+      auto status = plugin->mainEntry(kOfxImageEffectActionRender, handle, H(args), nullptr);
+      for (auto& kv : saved) effect.source.frames[kv.first] = kv.second;
+      const int wantStatus = cancelled ? kOfxStatFailed : statusWant;
+      verify(status == wantStatus, "render status " + std::to_string(status) + " wanted " + std::to_string(wantStatus) + ": " + persistent);
+      static std::mutex resultMutex;
+      std::lock_guard<std::mutex> resultGuard(resultMutex);
+      warnings += !persistent.empty();
+      if (status != kOfxStatOK) return;
+      auto* im = effect.output.frames[renderingTime];
+      float* data = nullptr;
+      if (gpu) { transfer(im, false); data = im->pixels.data()+16+(sign<0 ? (h-1)*pitch : 0); }
+#ifdef __APPLE__
+      else if(metalGpu) {data=im->pixels.data()+16;std::memcpy(data,metalImages.at(im).contents,size_t(pitch)*h*4);}
+#endif
+      else pGetPointer(H(im->props), kOfxImagePropData, 0, reinterpret_cast<void**>(&data));
+      double frameError = 0, identityError = 0;
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w*c; ++x) {
+          float got = data[(h-1-y)*sign*pitch+x], want = expected[frameSize*i+size_t(y)*w*c+x];
+          verify(std::isfinite(got), "nonfinite output");
+          frameError = std::max(frameError, double(std::abs(got-want)));
+          identityError = std::max(identityError, double(std::abs(got-source[frameSize*i+size_t(y)*w*c+x])));
+        }
+      // An ambiguous gate is allowed to refuse a correction, but only with an
+      // explicit warning and byte-exact unchanged pixels. Report coverage.
+      if (warningWant == -2 && !persistent.empty() && identityError == 0) ++bypassed;
+      else worst = std::max(worst, frameError);
+      for (size_t j = 0; j < im->pixels.size(); ++j) {
+        bool active = j >= 16 && j < size_t(16+pitch*h) && (j-16)%pitch < size_t(w*c);
+        if (!active) verify(im->pixels[j] == -9876.f, "output padding overwritten");
+      }
+    };
+    if (std::filesystem::exists(root+"/concurrent")) {
+      std::vector<std::thread> pool;
+      for (int i = 0; i < n; ++i) pool.emplace_back([&, i] { renderOne(i); });
+      for (auto& t : pool) t.join();
+    } else for (int i = 0; i < n; ++i) renderOne(i);
+  }
+  verify(plugin->mainEntry(kOfxActionDestroyInstance, handle, nullptr, nullptr) == kOfxStatOK, "destroy");
+  beforeImage = {};
+  if(nested) verify(plugin->mainEntry(kOfxActionDestroyInstance,innerHandle,nullptr,nullptr)==kOfxStatOK,"inner destroy");
+  verify(fetched == released, "image release imbalance");
+  for (auto& kv : deviceImages) gatelock::cuda::check(gatelock::cuda::driver().MemFree(kv.second), "test free");
+  for (auto& kv : inner.output.frames) delete kv.second;
+  for (auto& kv : effect.source.frames) delete kv.second;
+  for (auto& kv : effect.output.frames) delete kv.second;
+  std::cout << "max_error=" << worst << " warnings=" << warnings << " bypassed=" << bypassed << " total=" << n*repeats << " fetched=" << fetched << " released=" << released << "\n";
+  verify(worst < 3e-5, "output differs from independent Python reference");
+  if (warningWant >= 0) verify((warningWant == 0 && warnings == 0) || (warningWant == 1 && warnings == n*repeats), "unexpected warning count");
+  return 0;
+}

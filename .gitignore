@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+.DS_Store
+outputs/
+media/
+*.dpx
+*.exr
+*.mov
+*.mp4
+!assets/examples/*.mp4
+ofx/build/

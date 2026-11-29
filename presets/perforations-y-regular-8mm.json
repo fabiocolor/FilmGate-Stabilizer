@@ -1,0 +1,10 @@
+{
+  "gate_box": [597, 0, 4095, 3111],
+  "tracked_edges": [],
+  "film_margin_patches": [[119, 546, 461, 939], [119, 2244, 461, 2662]],
+  "sprocket_search": [26, 145],
+  "sprocket_tolerance": 2.0,
+  "max_correction": 145,
+  "stabilize_axes": "y",
+  "exterior_mark_continuity": true
+}
