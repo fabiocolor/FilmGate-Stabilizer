@@ -16,7 +16,9 @@ A narrow strip of the lower frame edge survives in this transfer. There are no v
 
 Follow the right edge of a steam-whistle scan to correct sideways weave, then follow the right edge of the colour picture in *Al son de los diablos* to steady a street dance. Each example shows where to place the search area before playing the full frames side by side.
 
-[Watch the 32-second walkthrough](assets/examples/using-a-surviving-film-edge.mp4) · [Follow along with the settings](docs/EXAMPLES.md#using-a-surviving-film-edge)
+![Where to place the search area on two scans, then each result side by side](assets/examples/using-a-surviving-film-edge.webp)
+
+[Watch the full 32-second walkthrough](assets/examples/using-a-surviving-film-edge.mp4) · [Follow along with the settings](docs/EXAMPLES.md#using-a-surviving-film-edge)
 
 ### A moving shot on a 35 mm trailer
 
@@ -68,11 +70,7 @@ The installers include the plugin, the Python analyzer and the [presets](presets
 | Fill Exposed Edges | Fills the uncovered edge of an opaque scan with black. Turn it off for transparency. |
 | Resampling Lobes | Sets the length of the windowed-sinc filter, from 2 to 32 lobes. The default is 32. |
 
-## Which scans work
-
-Keep the film edge, perforations or printed frame line in the scan. Use the printed frame line if the picture slips relative to the perforations. For dark scenes, a clear perforation is often easier to follow than the picture edge. A scanner mask stays fixed and gives a false reading.
-
-If the picture fills the scan and no film mark is visible, FilmGate has no reference for measuring gate weave. An edge in the scene, such as a door frame, can give a false reading. The normal correction is a horizontal or vertical shift. Bent film and local warping need a different treatment. The plugin leaves the framing and crop to you.
+## More
 
 [User guide](docs/USER_GUIDE.md) · [Examples](docs/EXAMPLES.md) · [Build from source](docs/BUILD.md) · [Release notes](docs/RELEASE_NOTES.md) · [Report an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 
