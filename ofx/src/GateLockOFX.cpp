@@ -1,8 +1,8 @@
-// FilmGate Stabilizer OFX plugin: applies a FilmGate Stabilizer tracking file
-// (FilmGateStabilizer.ofx.txt; also accepts legacy GateLock.ofx.txt) with a 32-lobe windowed-sinc
-// shift, in any OFX host (Resolve's Edit, Color and Fusion pages, Nuke). It identifies which
-// tracking frame each host frame corresponds to by matching physical gate borders and image content,
-// so it does not depend on host frame numbering and leaves unmatched frames untouched.
+// FilmGate Stabilizer OFX plugin. It measures gate weave itself, from the frame edges or the
+// perforations of each frame compared with a reference frame (fgs_live.h), and removes it with a
+// 32-lobe windowed-sinc shift, in any OFX host (Resolve's Edit, Color and Fusion pages, Nuke).
+// Optionally it applies a tracking file from the command-line analyzer instead; it then identifies
+// which tracking frame each host frame is by matching gate borders and picture content.
 #include "ofxImageEffect.h"
 #include "ofxMessage.h"
 #include "ofxProperty.h"
@@ -10,6 +10,7 @@
 #include "gatelock_cuda.h"
 #include "gatelock_metal.h"
 #include "gatelock_similarity.h"
+#include "fgs_live.h"
 #include <chrono>
 #include <cstdarg>
 #include <cstdlib>
@@ -240,9 +241,29 @@ struct Lock {
   std::string path;
   std::shared_ptr<const Analysis> analysis;
 };
+// Live tracking state: the frame edges or perforation strip found on the reference frame, and
+// the measured correction of every frame seen so far (NaN where an axis could not be measured).
+struct LiveKey {
+  long reference = 0; int track = 0, perfSide = 0, edges = 0, radius = 0, width = 0, height = 0;
+  bool operator==(const LiveKey& o) const {
+    return reference == o.reference && track == o.track && perfSide == o.perfSide && edges == o.edges && radius == o.radius &&
+           width == o.width && height == o.height;
+  }
+};
+struct LiveState {
+  bool ready = false;
+  LiveKey key;
+  fgs::Geometry geometry;
+  fgs::EdgeSet reference;
+  fgs::Strip strip;
+  mutable std::map<long, std::array<fgs::Reading, 2>> measured;  // guarded by Instance::mutex
+};
 struct Instance {
   OfxImageClipHandle source = nullptr, output = nullptr;
   OfxParamHandle analysis = nullptr, matching = nullptr, offset = nullptr, lobes = nullptr, opaqueBorder = nullptr;
+  OfxParamHandle track = nullptr, perfSide = nullptr, edge[4] = {nullptr, nullptr, nullptr, nullptr}, axes = nullptr,
+                 reference = nullptr, search = nullptr, strength = nullptr, fillGaps = nullptr;
+  std::shared_ptr<LiveState> live;  // replaced, never edited in place, so renders can share it
   std::mutex mutex;  // guards `lock` only; never held while the host is asked for images
   Lock lock;
   bool needNeighbours = false;  // the picture is altered: matching needs the frames around
@@ -507,6 +528,228 @@ long resolveIndex(OfxImageEffectHandle, Instance& in, const std::shared_ptr<cons
   return t + m.offset;
 }
 
+
+// ---------------------------------------------------------------- live tracking
+// Luma of rectangles of a host image (top-down coordinates), read from the CPU buffer or
+// copied from the GPU. Pixels outside every rectangle read as 0; callers only read inside.
+struct Patches {
+  int x0 = 0, y0 = 0, width = 0, height = 0;  // a view of the whole picture
+  std::vector<fgs::Gray> rects;
+  float at(int x, int y) const {
+    for (const auto& r : rects) if (r.contains(x, y)) return r.at(x, y);
+    return 0.f;
+  }
+};
+fgs::Gray lumaRect(const Image& im, int x0, int y0, int w, int h) {
+  fgs::Gray g;
+  x0 = std::max(0, x0); y0 = std::max(0, y0);
+  w = std::min(w, im.width() - x0); h = std::min(h, im.height() - y0);
+  g.x0 = x0; g.y0 = y0; g.width = std::max(0, w); g.height = std::max(0, h);
+  if (g.width == 0 || g.height == 0) return g;
+  g.v.resize(size_t(g.width) * g.height);
+  if (im.gpu) {
+    std::vector<float> rgba(size_t(g.width) * g.height * 4);
+    (renderGpu.metal ? metal::readRect : cuda::readRect)(im.data, im.height(), im.rowBytes, x0, y0, g.width, g.height, rgba.data(), renderGpu.stream);
+    for (size_t i = 0; i < g.v.size(); ++i) g.v[i] = 0.2126f * rgba[i * 4] + 0.7152f * rgba[i * 4 + 1] + 0.0722f * rgba[i * 4 + 2];
+  } else {
+    for (int y = 0; y < g.height; ++y) {
+      const float* r = im.row(y0 + y) + size_t(x0) * im.channels;
+      for (int x = 0; x < g.width; ++x, r += im.channels) g.v[size_t(y) * g.width + x] = 0.2126f * r[0] + 0.7152f * r[1] + 0.0722f * r[2];
+    }
+  }
+  return g;
+}
+Patches wholeLuma(const Image& im) {
+  Patches p; p.width = im.width(); p.height = im.height();
+  p.rects.push_back(lumaRect(im, 0, 0, im.width(), im.height()));
+  return p;
+}
+
+struct LiveSettings {
+  int track = 0, perfSide = 0, axes = 0, fillGaps = 3, radius = 16;
+  bool edge[4] = {true, true, true, true};
+  double strength = 1;
+  long reference = 0;
+  double range[2] = {0, 0};
+  int edgeMask() const { return edge[0] | edge[1] << 1 | edge[2] << 2 | edge[3] << 3; }
+};
+void clipRange(Instance& in, double range[2]) {
+  range[0] = -1e9; range[1] = 1e9;
+  OfxPropertySetHandle cp;
+  if (fx->clipGetPropertySet(in.source, &cp) == kOfxStatOK) prop->propGetDoubleN(cp, kOfxImageEffectPropFrameRange, 2, range);
+}
+LiveSettings liveSettings(Instance& in, double time, int width) {
+  LiveSettings ls;
+  check(params->paramGetValueAtTime(in.track, time, &ls.track), "track");
+  check(params->paramGetValueAtTime(in.perfSide, time, &ls.perfSide), "perforation side");
+  check(params->paramGetValueAtTime(in.axes, time, &ls.axes), "axes");
+  check(params->paramGetValueAtTime(in.fillGaps, time, &ls.fillGaps), "fill gaps");
+  for (int k = 0; k < 4; ++k) { int v = 1; check(params->paramGetValueAtTime(in.edge[k], time, &v), "edge"); ls.edge[k] = v != 0; }
+  double search = 2.5;
+  check(params->paramGetValueAtTime(in.search, time, &search), "search");
+  check(params->paramGetValueAtTime(in.strength, time, &ls.strength), "strength");
+  int ref = 0;
+  check(params->paramGetValueAtTime(in.reference, time, &ref), "reference");
+  clipRange(in, ls.range);
+  ls.reference = ref;
+  if (ref < ls.range[0] || ref > ls.range[1]) ls.reference = std::lround(ls.range[0] > -1e8 ? ls.range[0] : time);
+  ls.radius = std::max(4, int(std::lround(width * std::max(0.1, std::min(15.0, search)) / 100.0)));
+  ls.fillGaps = std::max(0, std::min(12, ls.fillGaps));
+  return ls;
+}
+// The reference frame and frames spread across the clip, used to find the edges.
+std::vector<long> sampleTimes(const LiveSettings& ls) {
+  std::vector<long> t{ls.reference};
+  if (ls.range[0] > -1e8 && ls.range[1] < 1e8 && ls.range[1] > ls.range[0]) {
+    for (int k = 1; k <= 5; ++k) {
+      const long s = std::lround(ls.range[0] + (ls.range[1] - ls.range[0]) * k / 6.0);
+      if (std::find(t.begin(), t.end(), s) == t.end()) t.push_back(s);
+    }
+  }
+  return t;
+}
+
+std::shared_ptr<LiveState> prepareLive(Instance& in, const LiveSettings& ls, const Image& current, double time) {
+  LiveKey key{ls.reference, ls.track, ls.perfSide, ls.edgeMask(), ls.radius, current.width(), current.height()};
+  {
+    std::lock_guard<std::mutex> guard(in.mutex);
+    if (in.live && in.live->ready && in.live->key == key) return in.live;
+  }
+  auto state = std::make_shared<LiveState>();
+  state->key = key;
+  std::vector<Patches> frames;
+  for (long t : sampleTimes(ls)) {
+    try {
+      if (std::abs(double(t) - time) < 1e-6) { frames.push_back(wholeLuma(current)); continue; }
+      Image im(in.source, double(t));
+      if (im.width() == current.width() && im.height() == current.height()) frames.push_back(wholeLuma(im));
+    } catch (const std::exception& x) {
+      logLine("live: cannot read sample frame %ld: %s", t, x.what());
+    }
+  }
+  require(!frames.empty(), "cannot read the reference frame " + std::to_string(ls.reference));
+  std::vector<const Patches*> views;
+  for (const auto& f : frames) views.push_back(&f);
+  state->geometry = fgs::detectGeometry(views, ls.radius);
+  state->reference = fgs::measureEdges(frames.front(), state->geometry, ls.edge, ls.radius);
+  if (ls.track == 1) state->strip = fgs::detectStrip(views, state->geometry, ls.perfSide == 0 ? fgs::kLeft : fgs::kRight, ls.radius);
+  state->ready = true;
+  const auto& g = state->geometry;
+  logLine("live: reference frame %ld, %dx%d, search %d px; edges L %.2f R %.2f T %.2f B %.2f (found %d%d%d%d, bright %d%d%d%d); perforations %s cols %d-%d",
+          ls.reference, key.width, key.height, ls.radius, g.center[0], g.center[1], g.center[2], g.center[3], g.found[0], g.found[1], g.found[2],
+          g.found[3], g.bright[0], g.bright[1], g.bright[2], g.bright[3], state->strip.found ? "found" : "not used", state->strip.hole0, state->strip.hole1);
+  std::lock_guard<std::mutex> guard(in.mutex);
+  in.live = state;
+  return state;
+}
+
+// Correction (right, down) of one frame in its own pixels, NaN per axis where it cannot be
+// measured, with the two independent estimates when there are two (opposite edges).
+std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings& ls, const Image& im) {
+  Patches view; view.width = im.width(); view.height = im.height();
+  if (ls.track == 1) {
+    if (!st.strip.found) return {};
+    const auto& s = st.strip;
+    view.rects.push_back(lumaRect(im, s.x0, s.y0 - ls.radius, s.x1 - s.x0, s.y1 - s.y0 + 2 * ls.radius));
+    return fgs::readStrip(view, s, ls.radius);
+  }
+  const auto& g = st.geometry;
+  for (int side = 0; side < 4; ++side) {
+    if (!ls.edge[side] || !g.found[side]) continue;
+    const int c = int(std::lround(g.center[side])), r = ls.radius + 4;
+    if (fgs::vertical(side)) view.rects.push_back(lumaRect(im, c - r, g.lo(side), 2 * r + 1, g.hi(side) - g.lo(side)));
+    else view.rects.push_back(lumaRect(im, g.lo(side), c - r, g.hi(side) - g.lo(side), 2 * r + 1));
+  }
+  return fgs::readEdges(view, g, st.reference, ls.edge, ls.radius);
+}
+
+std::array<double, 2> liveCorrection(Instance& in, const LiveState& st, const LiveSettings& ls, const Image& current, double time, std::string& note) {
+  const long t = std::lround(time);
+  auto lookup = [&](long when, const Image* im) -> std::array<fgs::Reading, 2> {
+    {
+      std::lock_guard<std::mutex> guard(in.mutex);
+      auto it = st.measured.find(when);
+      if (it != st.measured.end()) return it->second;
+    }
+    std::array<fgs::Reading, 2> m{};
+    try {
+      if (im) m = measureLive(st, ls, *im);
+      else {
+        Image other(in.source, double(when));
+        if (other.width() == current.width() && other.height() == current.height()) m = measureLive(st, ls, other);
+      }
+    } catch (const std::exception& x) {
+      logLine("live: cannot measure frame %ld: %s", when, x.what());
+    }
+    std::lock_guard<std::mutex> guard(in.mutex);
+    if (st.measured.size() > 4096) st.measured.clear();
+    st.measured[when] = m;
+    return m;
+  };
+  auto inClip = [&](long when) { return when >= ls.range[0] && when <= ls.range[1]; };
+  // A reading from one edge only that jumps away from the frames around it, while those agree,
+  // is a misread. When both opposite edges moved together the film really moved: keep it.
+  auto trusted = [&](long when, int axis, const fgs::Reading& r) {
+    if (!std::isfinite(r.value)) return fgs::kNaN;
+    if (std::isfinite(r.a) && std::isfinite(r.b)) return r.value;
+    double nb[4];
+    const int off[4] = {-2, -1, 1, 2};
+    for (int k = 0; k < 4; ++k) nb[k] = inClip(when + off[k]) ? lookup(when + off[k], nullptr)[size_t(axis)].value : fgs::kNaN;
+    if (fgs::isSpike(r.value, nb, fgs::spikeThreshold(axis ? current.height() : current.width()))) {
+      logLine("live: frame %ld %s reading %.2f px rejected as a misread", when, axis ? "vertical" : "horizontal", r.value);
+      return fgs::kNaN;
+    }
+    return r.value;
+  };
+  const auto here = lookup(t, &current);
+  std::array<double, 2> out{fgs::kNaN, fgs::kNaN};
+  for (int axis = 0; axis < 2; ++axis) {
+    out[size_t(axis)] = trusted(t, axis, here[size_t(axis)]);
+    if (std::isfinite(out[size_t(axis)]) || ls.fillGaps == 0) continue;
+    const int n = ls.fillGaps;
+    std::vector<double> v(size_t(2 * n + 1), fgs::kNaN);
+    for (int j = -n; j <= n; ++j)
+      if (j != 0 && inClip(t + j)) v[size_t(j + n)] = trusted(t + j, axis, lookup(t + j, nullptr)[size_t(axis)]);
+    out[size_t(axis)] = fgs::bridge(v, n);
+    if (std::isfinite(out[size_t(axis)])) logLine("live: frame %ld %s filled from neighbouring frames", t, axis ? "vertical" : "horizontal");
+  }
+  if (!std::isfinite(out[0]) && !std::isfinite(out[1])) note = "this frame could not be measured; it is left as it is";
+  return out;
+}
+
+void applyShift(const Image& src, const Image& dst, double dx, double dy, int lobes, bool opaqueBorder, const Similarity* similarity, void* stream, double time) {
+  const auto started = std::chrono::steady_clock::now();
+  const char* metalTransport = "native-buffer";
+  if (renderGpu.metal) {
+    metal::shift(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, dx, dy, lobes, stream, opaqueBorder, similarity);
+  } else if (src.gpu) {
+    require(!similarity, "rotate-and-scale requires a Metal or CPU-buffer render");
+    cuda::shift(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, dx, dy, lobes, stream, opaqueBorder);
+  } else if (metal::available()) {
+    metalTransport = metal::shiftHost(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, src.channels, dx, dy, lobes, opaqueBorder, similarity);
+  } else {
+    // An opaque source keeps an opaque picture: alpha only marks what the shift uncovers.
+    bool opaque = src.channels == 4;
+    for (int y = 0; opaque && y < src.height(); ++y) {
+      const float* r = src.row(y);
+      for (int x = 0; x < src.width(); ++x)
+        if (r[size_t(x) * 4 + 3] != 1.f) { opaque = false; break; }
+    }
+    auto srcRow = [&](int y) { return static_cast<const float*>(src.row(y)); };
+    auto dstRow = [&](int y) { return dst.row(y); };
+    if (similarity)
+      similarityInto(srcRow, dstRow, src.width(), src.height(), dst.channels, opaque, *similarity, lobes, opaqueBorder);
+    else
+      shiftInto(srcRow, dstRow, src.width(), src.height(), dst.channels, 3, opaque, dx, dy, lobes, opaqueBorder);
+  }
+  if (renderGpu.metal || (!src.gpu && metal::available()))
+    logLine("frame %.0f: Metal completed %s, %dx%d, %.3f ms, %s", time, metalTransport, src.width(), src.height(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-started).count(), metal::deviceName());
+  if (const char* timing = std::getenv("FGS_OFX_TIMING") ? std::getenv("FGS_OFX_TIMING") : std::getenv("GATELOCK_OFX_TIMING"))
+    if (*timing == '1')
+      logLine("frame %.0f: shift %.1f ms (%s)", time, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(), renderGpu.metal ? "Metal, completed" : src.gpu ? "CUDA, enqueued" : metal::available() ? "Metal host-staged, completed" : "CPU");
+}
+
+
 OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
   Instance& in = instance(e);
   const double time = getDouble(args, kOfxPropTime);
@@ -568,9 +811,47 @@ OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
   char* pathValue = nullptr;
   check(params->paramGetValueAtTime(in.analysis, time, &pathValue), "analysis path");
   const std::string path = pathValue ? pathValue : "";
+  int lobes = 32;
+  check(params->paramGetValueAtTime(in.lobes, time, &lobes), "lobes");
+  lobes = std::max(2, std::min(32, lobes));
+  int opaqueBorder = 1;
+  check(params->paramGetValueAtTime(in.opaqueBorder, time, &opaqueBorder), "opaque black border");
   if (path.empty()) {
-    copyThrough(src, dst);
-    message(e, kOfxMessageWarning, "FilmGate Stabilizer: select the FilmGateStabilizer.ofx.txt tracking file.");
+    const LiveSettings ls = liveSettings(in, time, src.width());
+    std::shared_ptr<LiveState> st;
+    try {
+      st = prepareLive(in, ls, src, time);
+    } catch (const std::exception& x) {
+      copyThrough(src, dst);
+      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: ") + x.what());
+      return kOfxStatOK;
+    }
+    if (ls.track == 0) {
+      std::string missing;
+      static const char* names[4] = {"left", "right", "top", "bottom"};
+      int usable = 0;
+      for (int k = 0; k < 4; ++k) if (ls.edge[k]) { if (st->geometry.found[k]) ++usable; else missing += std::string(missing.empty() ? "" : ", ") + names[k]; }
+      if (!usable) {
+        copyThrough(src, dst);
+        message(e, kOfxMessageWarning, "FilmGate Stabilizer: no frame edge found. Turn on more edges, choose another reference frame, or track the perforations.");
+        return kOfxStatOK;
+      }
+      if (!missing.empty()) message(e, kOfxMessageWarning, "FilmGate Stabilizer: no " + missing + " frame edge found; the other edges are used.");
+      else clearMessage(e);
+    } else if (!st->strip.found) {
+      copyThrough(src, dst);
+      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: no perforations found on the ") + (ls.perfSide ? "right" : "left") + " side.");
+      return kOfxStatOK;
+    } else {
+      clearMessage(e);
+    }
+    std::string note;
+    const auto c = liveCorrection(in, *st, ls, src, time, note);
+    const double dx = ls.axes == 2 || !std::isfinite(c[0]) ? 0.0 : c[0] * ls.strength;
+    const double dy = ls.axes == 1 || !std::isfinite(c[1]) ? 0.0 : c[1] * ls.strength;
+    if (!note.empty()) logLine("live: frame %.0f: %s", time, note.c_str());
+    logLine("live: frame %.0f correction %+.3f %+.3f px", time, dx, dy);
+    applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, nullptr, stream, time);
     return kOfxStatOK;
   }
   std::shared_ptr<const Analysis> analysis;
@@ -616,43 +897,10 @@ OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
   }
   clearMessage(e);
   const Frame& f = a.frames[size_t(index)];
-  int lobes = 32;
-  check(params->paramGetValueAtTime(in.lobes, time, &lobes), "lobes");
-  lobes = std::max(2, std::min(32, lobes));
-  int opaqueBorder=1;
-  check(params->paramGetValueAtTime(in.opaqueBorder,time,&opaqueBorder),"opaque black border");
   const double dx = f.valid ? f.dx * s : 0.0, dy = f.valid ? f.dy * s : 0.0;
   const Similarity map(f, a, s);
   const Similarity* similarity = f.valid && (f.inverseA != 1 || f.inverseB != 0) ? &map : nullptr;
-  const auto started = std::chrono::steady_clock::now();
-  const char* metalTransport = "native-buffer";
-  if (renderGpu.metal) {
-    metal::shift(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, dx, dy, lobes, stream, opaqueBorder!=0, similarity);
-  } else if (src.gpu) {
-    require(!similarity, "rotate-and-scale requires a Metal or CPU-buffer render");
-    cuda::shift(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, dx, dy, lobes, stream, opaqueBorder!=0);
-  } else if (metal::available()) {
-    metalTransport = metal::shiftHost(src.data, dst.data, src.width(), src.height(), src.rowBytes, dst.rowBytes, src.channels, dx, dy, lobes, opaqueBorder!=0, similarity);
-  } else {
-    // An opaque source keeps an opaque picture: alpha only marks what the shift uncovers.
-    bool opaque = src.channels == 4;
-    for (int y = 0; opaque && y < src.height(); ++y) {
-      const float* r = src.row(y);
-      for (int x = 0; x < src.width(); ++x)
-        if (r[size_t(x) * 4 + 3] != 1.f) { opaque = false; break; }
-    }
-    auto srcRow = [&](int y) { return static_cast<const float*>(src.row(y)); };
-    auto dstRow = [&](int y) { return dst.row(y); };
-    if (similarity)
-      similarityInto(srcRow, dstRow, src.width(), src.height(), dst.channels, opaque, map, lobes, opaqueBorder!=0);
-    else
-      shiftInto(srcRow, dstRow, src.width(), src.height(), dst.channels, 3, opaque, dx, dy, lobes, opaqueBorder!=0);
-  }
-  if (renderGpu.metal || (!src.gpu && metal::available()))
-    logLine("frame %.0f: Metal completed %s, %dx%d, %.3f ms, %s", time, metalTransport, src.width(), src.height(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-started).count(), metal::deviceName());
-  if (const char* timing = std::getenv("FGS_OFX_TIMING") ? std::getenv("FGS_OFX_TIMING") : std::getenv("GATELOCK_OFX_TIMING"))
-    if (*timing == '1')
-      logLine("frame %.0f: shift %.1f ms (%s)", time, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(), renderGpu.metal ? "Metal, completed" : src.gpu ? "CUDA, enqueued" : metal::available() ? "Metal host-staged, completed" : "CPU");
+  applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, similarity, stream, time);
   return kOfxStatOK;
 }
 
@@ -660,28 +908,68 @@ void defineParams(OfxImageEffectHandle e) {
   OfxParamSetHandle ps;
   check(fx->getParamSet(e, &ps), "parameter set");
   OfxPropertySetHandle p;
-  check(params->paramDefine(ps, kOfxParamTypeString, "analysis", &p), "define analysis");
-  setString(p, kOfxPropLabel, "Scan Analysis File");
-  setString(p, kOfxParamPropHint, "FilmGateStabilizer.ofx.txt generated by film_gate_stabilizer.py (also reads legacy GateLock.ofx.txt).");
-  setString(p, kOfxParamPropStringMode, kOfxParamStringIsFilePath);
-  setInt(p, kOfxParamPropStringFilePathExists, 1);
-  setInt(p, kOfxParamPropAnimates, 0);
-  check(params->paramDefine(ps, kOfxParamTypeChoice, "matching", &p), "define matching");
-  setString(p, kOfxPropLabel, "Find Tracking Frame");
-  setString(p, kOfxParamPropHint, "Match by Image finds the scan frame from its borders and picture. "
-                                  "Use Frame Numbers adds the tracking frame offset to the timeline frame.");
-  setString(p, kOfxParamPropChoiceOption, "Match by Image", 0);
-  setString(p, kOfxParamPropChoiceOption, "Use Frame Numbers", 1);
-  setInt(p, kOfxParamPropDefault, 0);
-  setInt(p, kOfxParamPropAnimates, 0);
-  check(params->paramDefine(ps, kOfxParamTypeInteger, "offset", &p), "define offset");
-  setString(p, kOfxPropLabel, "Tracking Frame Offset");
-  setString(p, kOfxParamPropHint, "Subtract the timeline frame number from the corresponding analysis frame number.");
+  auto choice = [&](const char* name, const char* label, const char* hint, std::initializer_list<const char*> options, int def) {
+    check(params->paramDefine(ps, kOfxParamTypeChoice, name, &p), name);
+    setString(p, kOfxPropLabel, label);
+    setString(p, kOfxParamPropHint, hint);
+    int i = 0;
+    for (const char* o : options) setString(p, kOfxParamPropChoiceOption, o, i++);
+    setInt(p, kOfxParamPropDefault, def);
+    setInt(p, kOfxParamPropAnimates, 0);
+  };
+  auto toggle = [&](const char* name, const char* label, const char* hint, int def) {
+    check(params->paramDefine(ps, kOfxParamTypeBoolean, name, &p), name);
+    setString(p, kOfxPropLabel, label);
+    setString(p, kOfxParamPropHint, hint);
+    setInt(p, kOfxParamPropDefault, def);
+    setInt(p, kOfxParamPropAnimates, 0);
+  };
+  choice("track", "Track", "Frame Edges follows the edges of the exposed frame. Perforations follows the sprocket holes, "
+         "which stay visible in dark scenes.", {"Frame Edges", "Perforations"}, 0);
+  toggle("edge_left", "Left Edge", "Measure the left edge of the frame.", 1);
+  toggle("edge_right", "Right Edge", "Measure the right edge of the frame.", 1);
+  toggle("edge_top", "Top Edge", "Measure the top edge of the frame.", 1);
+  toggle("edge_bottom", "Bottom Edge", "Measure the bottom edge of the frame.", 1);
+  choice("perf_side", "Perforation Side", "Which side of the frame the perforations are on.", {"Left", "Right"}, 0);
+  choice("axes", "Correct", "Which movement to remove.", {"Horizontal and Vertical", "Horizontal Only", "Vertical Only"}, 0);
+  check(params->paramDefine(ps, kOfxParamTypeInteger, "reference", &p), "define reference");
+  setString(p, kOfxPropLabel, "Reference Frame");
+  setString(p, kOfxParamPropHint, "The frame whose position is kept. Every other frame is lined up with it. "
+                                  "A frame outside the clip means the first frame.");
   setInt(p, kOfxParamPropDefault, 0);
   setInt(p, kOfxParamPropMin, -100000000);
   setInt(p, kOfxParamPropMax, 100000000);
-  setInt(p, kOfxParamPropDisplayMin, -1000);
+  setInt(p, kOfxParamPropDisplayMin, 0);
   setInt(p, kOfxParamPropDisplayMax, 1000);
+  setInt(p, kOfxParamPropAnimates, 0);
+  check(params->paramDefine(ps, kOfxParamTypeDouble, "search", &p), "define search");
+  setString(p, kOfxPropLabel, "Search Range (%)");
+  setString(p, kOfxParamPropHint, "How far an edge may move from its position on the reference frame, as a percentage of the frame width. "
+                                  "Raise it for prints that jump a lot.");
+  prop->propSetDouble(p, kOfxParamPropDefault, 0, 2.5);
+  prop->propSetDouble(p, kOfxParamPropMin, 0, 0.1);
+  prop->propSetDouble(p, kOfxParamPropMax, 0, 15);
+  prop->propSetDouble(p, kOfxParamPropDisplayMin, 0, 0.5);
+  prop->propSetDouble(p, kOfxParamPropDisplayMax, 0, 10);
+  setInt(p, kOfxParamPropAnimates, 0);
+  check(params->paramDefine(ps, kOfxParamTypeDouble, "strength", &p), "define strength");
+  setString(p, kOfxPropLabel, "Strength");
+  setString(p, kOfxParamPropHint, "How much of the measured movement is removed. 1 removes all of it.");
+  prop->propSetDouble(p, kOfxParamPropDefault, 0, 1.0);
+  prop->propSetDouble(p, kOfxParamPropMin, 0, 0);
+  prop->propSetDouble(p, kOfxParamPropMax, 0, 1);
+  prop->propSetDouble(p, kOfxParamPropDisplayMin, 0, 0);
+  prop->propSetDouble(p, kOfxParamPropDisplayMax, 0, 1);
+  setInt(p, kOfxParamPropAnimates, 1);
+  check(params->paramDefine(ps, kOfxParamTypeInteger, "fill_gaps", &p), "define fill gaps");
+  setString(p, kOfxPropLabel, "Fill Gaps (Frames)");
+  setString(p, kOfxParamPropHint, "When an edge cannot be read on a frame (a splice, a dark frame), take its position from the frames "
+                                  "up to this many frames away. 0 leaves such frames as they are.");
+  setInt(p, kOfxParamPropDefault, 3);
+  setInt(p, kOfxParamPropMin, 0);
+  setInt(p, kOfxParamPropMax, 12);
+  setInt(p, kOfxParamPropDisplayMin, 0);
+  setInt(p, kOfxParamPropDisplayMax, 12);
   setInt(p, kOfxParamPropAnimates, 0);
   check(params->paramDefine(ps,kOfxParamTypeBoolean,"opaque_border",&p),"define opaque border");
   setString(p,kOfxPropLabel,"Fill Exposed Edges");
@@ -697,6 +985,37 @@ void defineParams(OfxImageEffectHandle e) {
   setInt(p, kOfxParamPropDisplayMin, 2);
   setInt(p, kOfxParamPropDisplayMax, 32);
   setInt(p, kOfxParamPropAnimates, 0);
+  // Optional: apply a tracking file written by the command-line analyzer instead.
+  check(params->paramDefine(ps, kOfxParamTypeGroup, "tracking_file_group", &p), "define group");
+  setString(p, kOfxPropLabel, "Tracking File (Optional)");
+  setInt(p, kOfxParamPropGroupOpen, 0);
+  check(params->paramDefine(ps, kOfxParamTypeString, "analysis", &p), "define analysis");
+  setString(p, kOfxPropLabel, "Tracking File");
+  setString(p, kOfxParamPropHint, "Leave empty: the plugin measures every frame itself. Or choose a FilmGateStabilizer.ofx.txt "
+                                  "written by the command-line analyzer, which then replaces the settings above.");
+  setString(p, kOfxParamPropStringMode, kOfxParamStringIsFilePath);
+  setInt(p, kOfxParamPropStringFilePathExists, 1);
+  setInt(p, kOfxParamPropAnimates, 0);
+  setString(p, kOfxParamPropParent, "tracking_file_group");
+  check(params->paramDefine(ps, kOfxParamTypeChoice, "matching", &p), "define matching");
+  setString(p, kOfxPropLabel, "Find Tracking Frame");
+  setString(p, kOfxParamPropHint, "Match by Image finds the scan frame from its borders and picture. "
+                                  "Use Frame Numbers adds the tracking frame offset to the timeline frame.");
+  setString(p, kOfxParamPropChoiceOption, "Match by Image", 0);
+  setString(p, kOfxParamPropChoiceOption, "Use Frame Numbers", 1);
+  setInt(p, kOfxParamPropDefault, 0);
+  setInt(p, kOfxParamPropAnimates, 0);
+  setString(p, kOfxParamPropParent, "tracking_file_group");
+  check(params->paramDefine(ps, kOfxParamTypeInteger, "offset", &p), "define offset");
+  setString(p, kOfxPropLabel, "Tracking Frame Offset");
+  setString(p, kOfxParamPropHint, "Subtract the timeline frame number from the corresponding analysis frame number.");
+  setInt(p, kOfxParamPropDefault, 0);
+  setInt(p, kOfxParamPropMin, -100000000);
+  setInt(p, kOfxParamPropMax, 100000000);
+  setInt(p, kOfxParamPropDisplayMin, -1000);
+  setInt(p, kOfxParamPropDisplayMax, 1000);
+  setInt(p, kOfxParamPropAnimates, 0);
+  setString(p, kOfxParamPropParent, "tracking_file_group");
 }
 
 OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle out) {
@@ -721,7 +1040,7 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       setString(p, kOfxPropLabel, "FilmGate Stabilizer");
       setString(p, kOfxImageEffectPluginPropGrouping, "FabioColor");
       prop->propSetString(p, kOfxPropPluginDescription, 0,
-                          "Applies the horizontal and vertical shifts measured by the scan analyzer.");
+                          "Removes gate weave by following the frame edges or perforations of an overscanned film scan.");
       setString(p, kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
       setString(p, kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral, 1);
       setString(p, kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 0);
@@ -764,6 +1083,15 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       check(params->paramGetHandle(ps, "offset", &in->offset, nullptr), "offset param");
       check(params->paramGetHandle(ps, "lobes", &in->lobes, nullptr), "lobes param");
       check(params->paramGetHandle(ps,"opaque_border",&in->opaqueBorder,nullptr),"opaque border param");
+      check(params->paramGetHandle(ps, "track", &in->track, nullptr), "track param");
+      check(params->paramGetHandle(ps, "perf_side", &in->perfSide, nullptr), "perforation side param");
+      const char* edgeNames[4] = {"edge_left", "edge_right", "edge_top", "edge_bottom"};
+      for (int k = 0; k < 4; ++k) check(params->paramGetHandle(ps, edgeNames[k], &in->edge[k], nullptr), edgeNames[k]);
+      check(params->paramGetHandle(ps, "axes", &in->axes, nullptr), "axes param");
+      check(params->paramGetHandle(ps, "reference", &in->reference, nullptr), "reference param");
+      check(params->paramGetHandle(ps, "search", &in->search, nullptr), "search param");
+      check(params->paramGetHandle(ps, "strength", &in->strength, nullptr), "strength param");
+      check(params->paramGetHandle(ps, "fill_gaps", &in->fillGaps, nullptr), "fill gaps param");
       check(prop->propSetPointer(effectProps(e), kOfxPropInstanceData, 0, in), "store instance");
       return kOfxStatOK;
     }
@@ -780,7 +1108,8 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       prop->propGetString(in, kOfxPropType, 0, &type);
       prop->propGetString(in, kOfxPropName, 0, &name);
       const std::string kind = type ? type : "", changed = name ? name : "";
-      if (kind == kOfxTypeClip || changed == "analysis" || changed == "matching" || changed == "offset") {
+      if (kind == kOfxTypeClip || changed == "analysis" || changed == "matching" || changed == "offset" || changed == "track" ||
+          changed == "perf_side" || changed.rfind("edge_", 0) == 0 || changed == "reference" || changed == "search") {
         // Nuke can stop evaluation on a persistent OFX error before Render is
         // called again. Clear stale diagnostics when its inputs change so a
         // corrected analysis path can actually reach the next render.
@@ -789,6 +1118,7 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
         std::lock_guard<std::mutex> guard(i.mutex);
         i.lock = Lock();
         i.needNeighbours = false;
+        i.live.reset();
       }
       return kOfxStatReplyDefault;
     }
@@ -816,10 +1146,22 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       // When the picture is altered and the clip is not yet matched, ask for the frames around the
       // one rendered: some hosts (Nuke) provide only declared frames.
       const double t = getDouble(in, kOfxPropTime);
-      // Declare the window on the first evaluation too: Nuke cannot retroactively
-      // make undeclared neighbours available after a match failed during Render.
-      const double range[2] = {t - 4, t + 4};
-      check(prop->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range), "frames needed");
+      Instance& inst = instance(e);
+      char* pathValue = nullptr;
+      params->paramGetValueAtTime(inst.analysis, t, &pathValue);
+      if (pathValue && *pathValue) {
+        // Declare the window on the first evaluation too: Nuke cannot retroactively
+        // make undeclared neighbours available after a match failed during Render.
+        const double range[2] = {t - 4, t + 4};
+        check(prop->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range), "frames needed");
+        return kOfxStatOK;
+      }
+      // Live tracking reads the frames around this one, the reference frame and the frames
+      // used to find the edges.
+      const LiveSettings ls = liveSettings(inst, t, 1000);
+      std::vector<double> ranges{t - std::max(4, ls.fillGaps), t + std::max(4, ls.fillGaps)};
+      for (long s : sampleTimes(ls)) { ranges.push_back(double(s)); ranges.push_back(double(s)); }
+      check(prop->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", int(ranges.size()), ranges.data()), "frames needed");
       return kOfxStatOK;
     }
     if (!std::strcmp(action, kOfxImageEffectActionRender)) return render(e, in);
