@@ -5,9 +5,13 @@
 - **The plugin measures the weave itself.** Add it to a clip and it finds the
   frame edges, or the perforations, and holds them still. No analyzer run, no
   setup file and no tracking file.
-- **New controls:** Track (Frame Edges or Perforations), the four edges,
-  Perforation Side, Correct, Reference Frame, Search Range, Strength and Fill
-  Gaps.
+- **Few controls up front:** Track (Frame Edges or Perforations), Perforation
+  Side, Correct, Search Range and Reference Frame. The edge switches and the
+  rarely needed settings (Strength, Fill Gaps, Fill Exposed Edges, Resampling
+  Lobes) are in closed **Edges** and **Advanced** groups.
+- **Linear or encoded input.** Frame edges are found the same way whether the
+  host passes linear light (Natron, ACES or linear workflows) or the scan's own
+  encoding.
 - **Robust to misreads.** Each frame is checked against the frames around it.
   Two edges that move together are trusted; a weak edge that jumps away is
   ignored; a clear jump, such as a slip at a splice, is corrected.

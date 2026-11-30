@@ -2,11 +2,19 @@
 
 ## Version 1.4.0 (in preparation)
 
-The plugin's own measurement (no tracking file) was tested in DaVinci Resolve
-Studio 21.1.1 on the Fusion page, on an M5 Pro Mac with Metal, on the five
-example clips. It was also tested in the plugin test host on macOS with the CPU
-and Metal paths. Resolve's Edit and Color pages, Nuke, Windows and Linux still
-need to be tested with this version.
+The plugin's own measurement (no tracking file) was tested on the five example
+clips in these hosts. Each one steadied the clips by the same amount, within
+measurement noise.
+
+| Host | System | Result |
+|---|---|---|
+| DaVinci Resolve Studio 21.1.1, Fusion page | macOS, M5 Pro, Metal | All five clips |
+| Nuke Indie 17.1v2 | macOS, M5 Pro, Metal | All five clips |
+| Natron 2.5.0 (Intel build under Rosetta) | macOS, M5 Pro | All five clips. Natron passes linear-light pixels; the plugin handles both linear and encoded input. |
+
+The Windows x64 build passed the plugin test suite using the CPU. Resolve's Edit
+and Color pages, DustBuster+, Windows hosts and Linux still need to be tested
+with this version.
 
 ## Version 1.3.0
 

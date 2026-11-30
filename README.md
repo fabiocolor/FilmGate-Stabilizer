@@ -64,7 +64,7 @@ Most scans need nothing more. If something looks wrong:
 - **Dark scene, or the picture runs into the border:** set **Track** to **Perforations** and choose the side they are on.
 - **The film jumps a lot:** raise **Search Range**.
 - **One direction does not weave:** set **Correct** to the other direction only.
-- **One edge is not a real frame edge** (for example a door frame close to the border): turn that edge off.
+- **One edge is not a real frame edge** (for example a door frame close to the border): turn that edge off in the **Edges** group.
 - **You want another frame's framing:** set **Reference Frame** to that frame.
 
 ## Plugin controls
@@ -72,15 +72,12 @@ Most scans need nothing more. If something looks wrong:
 | Control | What it does |
 |---|---|
 | Track | **Frame Edges** follows the edges of the exposed frame. **Perforations** follows the sprocket holes. |
-| Left, Right, Top, Bottom Edge | Which frame edges to use. An edge that is not visible is skipped by itself. |
 | Perforation Side | Which side the perforations are on. |
 | Correct | Horizontal and vertical, or one direction only. |
-| Reference Frame | The frame whose position is kept. Every other frame is lined up with it. |
 | Search Range (%) | How far an edge may move from frame to frame, as a percentage of the frame width. |
-| Strength | How much of the movement to remove. |
-| Fill Gaps (Frames) | When a frame cannot be read, such as at a splice, take its position from frames up to this many frames away. |
-| Fill Exposed Edges | Fills the edge uncovered by the shift with black. Turn it off for transparency. |
-| Resampling Lobes | Length of the windowed-sinc filter that moves the picture, from 2 to 32. The default, 32, keeps grain sharp. |
+| Reference Frame | The frame whose position is kept. Every other frame is lined up with it. |
+| **Edges** group | Left, Right, Top and Bottom Edge: which frame edges to use. An edge that is not visible is skipped by itself. |
+| **Advanced** group | Strength, Fill Gaps, Fill Exposed Edges and Resampling Lobes. The defaults suit almost every scan; see the [user guide](docs/USER_GUIDE.md#controls). |
 
 [User guide](docs/USER_GUIDE.md) · [Examples](docs/EXAMPLES.md) · [Command-line analyzer](docs/ANALYZER.md) · [Build from source](docs/BUILD.md) · [Release notes](docs/RELEASE_NOTES.md) · [Report an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 
