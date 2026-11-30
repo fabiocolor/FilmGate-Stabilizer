@@ -60,15 +60,12 @@ outside the picture: the frame edge, the frame line or the perforations.
 
 ## Controls
 
+The main controls are the only ones most scans need. The **Edges** and **Advanced** groups are closed by default.
+
 **Track.** **Frame Edges** (default) follows the edges of the exposed frame.
 **Perforations** follows the sprocket holes. Use it when the picture runs into
 the border, in dark scenes, or when the perforations are clearer than the frame
 edges.
-
-**Left, Right, Top, Bottom Edge.** Which frame edges to use in Frame Edges mode.
-An edge the plugin cannot find is skipped by itself. Turn an edge off if it is
-not a real frame edge, for example a door frame or a horizon close to the
-border.
 
 **Perforation Side.** Left or right, in Perforations mode.
 
@@ -76,15 +73,24 @@ border.
 direction when the film does not weave in the other: there is then nothing to
 gain from correcting it, only measurement noise to add.
 
-**Reference Frame.** The frame whose position is kept. Every other frame is lined
-up with it. A frame number outside the clip means the first frame. Choose a frame
-where the edges are clearly visible and the framing is the one you want.
-
 **Search Range (%).** How far an edge may move from its place on the reference
 frame, as a percentage of the frame width. The default, 2.5%, is about 50 pixels
 on a 2K scan. Raise it for prints that jump a lot, such as the Ellis Island
 example (5%). A very large range lets the plugin consider more of the picture,
 so raise it only as far as needed.
+
+**Reference Frame.** The frame whose position is kept. Every other frame is lined
+up with it. A frame number outside the clip means the first frame. Choose a frame
+where the edges are clearly visible and the framing is the one you want.
+
+### Edges group
+
+**Left, Right, Top, Bottom Edge.** Which frame edges to use in Frame Edges mode.
+An edge the plugin cannot find is skipped by itself. Turn an edge off if it is
+not a real frame edge, for example a door frame or a horizon close to the
+border.
+
+### Advanced group
 
 **Strength.** How much of the measured movement is removed, from 0 to 1. It can
 be animated.
@@ -100,7 +106,9 @@ with the picture.
 **Resampling Lobes.** Length of the windowed-sinc filter, from 2 to 32. The
 default, 32, keeps the most detail.
 
-**Tracking File (Optional).** Leave it empty. It is for a tracking file written by
+### Tracking File (Optional)
+
+Leave it empty. It is for a tracking file written by
 the [command-line analyzer](ANALYZER.md); when one is chosen, it replaces the
 plugin's own measurement.
 
@@ -111,7 +119,7 @@ plugin's own measurement.
 | Dark scene, the picture blends into the border | Track: Perforations |
 | The film jumps further than the plugin follows | Raise Search Range |
 | Small extra movement in a direction that did not weave | Correct: the other direction only |
-| The frame follows something in the picture | Turn off the edge next to it, or use Perforations |
+| The frame follows something in the picture | Turn off the edge next to it (Edges group), or use Perforations |
 | The framing is not the one you want | Choose another Reference Frame |
 
 ## Messages

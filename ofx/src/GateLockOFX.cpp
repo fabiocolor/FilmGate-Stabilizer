@@ -540,7 +540,7 @@ struct Patches {
     return 0.f;
   }
 };
-fgs::Gray lumaRect(const Image& im, int x0, int y0, int w, int h) {
+fgs::Gray lumaRect(const Image& im, int x0, int y0, int w, int h, bool perceptual = false) {
   fgs::Gray g;
   x0 = std::max(0, x0); y0 = std::max(0, y0);
   w = std::min(w, im.width() - x0); h = std::min(h, im.height() - y0);
@@ -557,11 +557,12 @@ fgs::Gray lumaRect(const Image& im, int x0, int y0, int w, int h) {
       for (int x = 0; x < g.width; ++x, r += im.channels) g.v[size_t(y) * g.width + x] = 0.2126f * r[0] + 0.7152f * r[1] + 0.0722f * r[2];
     }
   }
+  if (perceptual) for (float& v : g.v) v = fgs::perceptual(v);
   return g;
 }
-Patches wholeLuma(const Image& im) {
+Patches wholeLuma(const Image& im, bool perceptual) {
   Patches p; p.width = im.width(); p.height = im.height();
-  p.rects.push_back(lumaRect(im, 0, 0, im.width(), im.height()));
+  p.rects.push_back(lumaRect(im, 0, 0, im.width(), im.height(), perceptual));
   return p;
 }
 
@@ -621,9 +622,9 @@ std::shared_ptr<LiveState> prepareLive(Instance& in, const LiveSettings& ls, con
   std::vector<Patches> frames;
   for (long t : sampleTimes(ls)) {
     try {
-      if (std::abs(double(t) - time) < 1e-6) { frames.push_back(wholeLuma(current)); continue; }
+      if (std::abs(double(t) - time) < 1e-6) { frames.push_back(wholeLuma(current, ls.track == 0)); continue; }
       Image im(in.source, double(t));
-      if (im.width() == current.width() && im.height() == current.height()) frames.push_back(wholeLuma(im));
+      if (im.width() == current.width() && im.height() == current.height()) frames.push_back(wholeLuma(im, ls.track == 0));
     } catch (const std::exception& x) {
       logLine("live: cannot read sample frame %ld: %s", t, x.what());
     }
@@ -658,8 +659,8 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
   for (int side = 0; side < 4; ++side) {
     if (!ls.edge[side] || !g.found[side]) continue;
     const int c = int(std::lround(g.center[side])), r = ls.radius + 4;
-    if (fgs::vertical(side)) view.rects.push_back(lumaRect(im, c - r, g.lo(side), 2 * r + 1, g.hi(side) - g.lo(side)));
-    else view.rects.push_back(lumaRect(im, g.lo(side), c - r, g.hi(side) - g.lo(side), 2 * r + 1));
+    if (fgs::vertical(side)) view.rects.push_back(lumaRect(im, c - r, g.lo(side), 2 * r + 1, g.hi(side) - g.lo(side), true));
+    else view.rects.push_back(lumaRect(im, g.lo(side), c - r, g.hi(side) - g.lo(side), 2 * r + 1, true));
   }
   return fgs::readEdges(view, g, st.reference, ls.edge, ls.radius);
 }
@@ -922,22 +923,8 @@ void defineParams(OfxImageEffectHandle e) {
   };
   choice("track", "Track", "Frame Edges follows the edges of the exposed frame. Perforations follows the sprocket holes, "
          "which stay visible in dark scenes.", {"Frame Edges", "Perforations"}, 0);
-  toggle("edge_left", "Left Edge", "Measure the left edge of the frame.", 1);
-  toggle("edge_right", "Right Edge", "Measure the right edge of the frame.", 1);
-  toggle("edge_top", "Top Edge", "Measure the top edge of the frame.", 1);
-  toggle("edge_bottom", "Bottom Edge", "Measure the bottom edge of the frame.", 1);
   choice("perf_side", "Perforation Side", "Which side of the frame the perforations are on.", {"Left", "Right"}, 0);
   choice("axes", "Correct", "Which movement to remove.", {"Horizontal and Vertical", "Horizontal Only", "Vertical Only"}, 0);
-  check(params->paramDefine(ps, kOfxParamTypeInteger, "reference", &p), "define reference");
-  setString(p, kOfxPropLabel, "Reference Frame");
-  setString(p, kOfxParamPropHint, "The frame whose position is kept. Every other frame is lined up with it. "
-                                  "A frame outside the clip means the first frame.");
-  setInt(p, kOfxParamPropDefault, 0);
-  setInt(p, kOfxParamPropMin, -100000000);
-  setInt(p, kOfxParamPropMax, 100000000);
-  setInt(p, kOfxParamPropDisplayMin, 0);
-  setInt(p, kOfxParamPropDisplayMax, 1000);
-  setInt(p, kOfxParamPropAnimates, 0);
   check(params->paramDefine(ps, kOfxParamTypeDouble, "search", &p), "define search");
   setString(p, kOfxPropLabel, "Search Range (%)");
   setString(p, kOfxParamPropHint, "How far an edge may move from its position on the reference frame, as a percentage of the frame width. "
@@ -948,6 +935,32 @@ void defineParams(OfxImageEffectHandle e) {
   prop->propSetDouble(p, kOfxParamPropDisplayMin, 0, 0.5);
   prop->propSetDouble(p, kOfxParamPropDisplayMax, 0, 10);
   setInt(p, kOfxParamPropAnimates, 0);
+  check(params->paramDefine(ps, kOfxParamTypeInteger, "reference", &p), "define reference");
+  setString(p, kOfxPropLabel, "Reference Frame");
+  setString(p, kOfxParamPropHint, "The frame whose position is kept. Every other frame is lined up with it. "
+                                  "A frame outside the clip means the first frame.");
+  setInt(p, kOfxParamPropDefault, 0);
+  setInt(p, kOfxParamPropMin, -100000000);
+  setInt(p, kOfxParamPropMax, 100000000);
+  setInt(p, kOfxParamPropDisplayMin, 0);
+  setInt(p, kOfxParamPropDisplayMax, 1000);
+  setInt(p, kOfxParamPropAnimates, 0);
+  // Rarely needed: turn off an edge that is not a real frame edge.
+  check(params->paramDefine(ps, kOfxParamTypeGroup, "edges_group", &p), "define edges_group");
+  setString(p, kOfxPropLabel, "Edges");
+  setInt(p, kOfxParamPropGroupOpen, 0);
+  toggle("edge_left", "Left Edge", "Measure the left edge of the frame.", 1);
+  setString(p, kOfxParamPropParent, "edges_group");
+  toggle("edge_right", "Right Edge", "Measure the right edge of the frame.", 1);
+  setString(p, kOfxParamPropParent, "edges_group");
+  toggle("edge_top", "Top Edge", "Measure the top edge of the frame.", 1);
+  setString(p, kOfxParamPropParent, "edges_group");
+  toggle("edge_bottom", "Bottom Edge", "Measure the bottom edge of the frame.", 1);
+  setString(p, kOfxParamPropParent, "edges_group");
+  // Rarely needed: defaults suit almost every scan.
+  check(params->paramDefine(ps, kOfxParamTypeGroup, "advanced_group", &p), "define advanced_group");
+  setString(p, kOfxPropLabel, "Advanced");
+  setInt(p, kOfxParamPropGroupOpen, 0);
   check(params->paramDefine(ps, kOfxParamTypeDouble, "strength", &p), "define strength");
   setString(p, kOfxPropLabel, "Strength");
   setString(p, kOfxParamPropHint, "How much of the measured movement is removed. 1 removes all of it.");
@@ -957,6 +970,7 @@ void defineParams(OfxImageEffectHandle e) {
   prop->propSetDouble(p, kOfxParamPropDisplayMin, 0, 0);
   prop->propSetDouble(p, kOfxParamPropDisplayMax, 0, 1);
   setInt(p, kOfxParamPropAnimates, 1);
+  setString(p, kOfxParamPropParent, "advanced_group");
   check(params->paramDefine(ps, kOfxParamTypeInteger, "fill_gaps", &p), "define fill gaps");
   setString(p, kOfxPropLabel, "Fill Gaps (Frames)");
   setString(p, kOfxParamPropHint, "When an edge cannot be read on a frame (a splice, a dark frame), take its position from the frames "
@@ -967,11 +981,13 @@ void defineParams(OfxImageEffectHandle e) {
   setInt(p, kOfxParamPropDisplayMin, 0);
   setInt(p, kOfxParamPropDisplayMax, 12);
   setInt(p, kOfxParamPropAnimates, 0);
+  setString(p, kOfxParamPropParent, "advanced_group");
   check(params->paramDefine(ps,kOfxParamTypeBoolean,"opaque_border",&p),"define opaque border");
   setString(p,kOfxPropLabel,"Fill Exposed Edges");
   setString(p,kOfxParamPropHint,"Keep opaque film scans opaque where stabilization uncovers black edges. Disable for transparent borders. Existing transparency is shifted normally.");
   setInt(p,kOfxParamPropDefault,1);
   setInt(p,kOfxParamPropAnimates,0);
+  setString(p, kOfxParamPropParent, "advanced_group");
   check(params->paramDefine(ps, kOfxParamTypeInteger, "lobes", &p), "define lobes");
   setString(p, kOfxPropLabel, "Resampling Lobes");
   setString(p, kOfxParamPropHint, "Length of the windowed-sinc resampling filter (2-32). Larger values retain more detail.");
@@ -981,6 +997,7 @@ void defineParams(OfxImageEffectHandle e) {
   setInt(p, kOfxParamPropDisplayMin, 2);
   setInt(p, kOfxParamPropDisplayMax, 32);
   setInt(p, kOfxParamPropAnimates, 0);
+  setString(p, kOfxParamPropParent, "advanced_group");
   // Optional: apply a tracking file written by the command-line analyzer instead.
   check(params->paramDefine(ps, kOfxParamTypeGroup, "tracking_file_group", &p), "define group");
   setString(p, kOfxPropLabel, "Tracking File (Optional)");

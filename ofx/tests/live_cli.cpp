@@ -21,6 +21,7 @@ int main(int argc, char** argv) {
   for (int i = 0; i < n; ++i) {
     frames[size_t(i)].width = w; frames[size_t(i)].height = h; frames[size_t(i)].v.resize(size_t(w) * h);
     if (std::fread(frames[size_t(i)].v.data(), 4, size_t(w) * h, stdin) != size_t(w) * h) { std::fprintf(stderr, "short input at %d\n", i); return 1; }
+    if (!perf) for (float& v : frames[size_t(i)].v) v = fgs::perceptual(v);   // as the plugin does
   }
   // Same samples as the plugin: the reference and up to four frames near it.
   std::vector<const fgs::Gray*> samples{&frames[size_t(ref)]};

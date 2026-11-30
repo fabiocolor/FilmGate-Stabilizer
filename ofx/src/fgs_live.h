@@ -58,6 +58,12 @@ std::vector<double> crossProfile(const G& g, int side, int first, int n, int lo,
   return p;
 }
 
+// Frame edges are measured on the square root of luma. Hosts send either the scan's own
+// encoding or linear light; in linear light a dim edge almost vanishes next to bright picture.
+// The square root keeps both cases close to an encoded image. Perforations are compared as
+// sent: their holes are bright, and compressing the highlights blurs the hole pattern.
+inline float perceptual(float v) { return v > 0.f ? std::sqrt(v) : 0.f; }
+
 // Signed slope pointing into the picture: positive where luma rises towards the picture
 // (dark surround). `bright` flips it for a bright surround.
 inline double inward(int side) { return side == kLeft || side == kTop ? 1.0 : -1.0; }
