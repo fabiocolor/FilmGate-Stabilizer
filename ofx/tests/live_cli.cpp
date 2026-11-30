@@ -22,11 +22,11 @@ int main(int argc, char** argv) {
     frames[size_t(i)].width = w; frames[size_t(i)].height = h; frames[size_t(i)].v.resize(size_t(w) * h);
     if (std::fread(frames[size_t(i)].v.data(), 4, size_t(w) * h, stdin) != size_t(w) * h) { std::fprintf(stderr, "short input at %d\n", i); return 1; }
   }
-  // Same samples as the plugin: the reference and five frames spread over the clip.
+  // Same samples as the plugin: the reference and up to four frames near it.
   std::vector<const fgs::Gray*> samples{&frames[size_t(ref)]};
-  for (int k = 1; k <= 5; ++k) {
-    const int s = int(std::lround((n - 1) * k / 6.0));
-    if (s != ref) samples.push_back(&frames[size_t(s)]);
+  for (int d : {-12, 12, -30, 30, -48, 48}) {
+    if (ref + d < 0 || ref + d >= n || samples.size() == 5) continue;
+    samples.push_back(&frames[size_t(ref + d)]);
   }
   const fgs::Geometry geo = fgs::detectGeometry(samples, radius);
   const bool use[4] = {true, true, true, true};
@@ -57,16 +57,16 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "auto %s: movement %.3f noise %.3f -> %s\n", a ? "vertical" : "horizontal", mv, nz, keep[a] ? "corrected" : "left alone");
     }
   }
+  // Same frame-to-frame decisions as the plugin: a window of 6 frames each side.
   for (int a = 0; a < 2; ++a) {
     auto& c = a ? cy : cx;
-    const auto raw = c;
+    const auto& series = a ? ry : rx;
     for (int i = 0; i < n; ++i) {
-      double nb[4];
-      const int off[4] = {-2, -1, 1, 2};
-      for (int k = 0; k < 4; ++k) nb[k] = i + off[k] >= 0 && i + off[k] < n ? raw[size_t(i + off[k])] : fgs::kNaN;
-      const auto& rd = (a ? ry : rx)[size_t(i)];
-      const bool twoEdges = std::isfinite(rd.a) && std::isfinite(rd.b);  // both opposite edges moved together: trust it
-      if (!twoEdges && fgs::isSpike(raw[size_t(i)], nb, fgs::spikeThreshold(a ? h : w))) { std::fprintf(stderr, "frame %d %s: misread rejected\n", i, a ? "y" : "x"); c[size_t(i)] = fgs::kNaN; }
+      std::vector<fgs::Reading> win;
+      for (int j = -6; j <= 6; ++j) win.push_back(i + j >= 0 && i + j < n ? series[size_t(i + j)] : fgs::Reading{});
+      const double v = fgs::resolveReading(win, 6, fgs::spikeThreshold(a ? h : w));
+      if (std::isfinite(series[size_t(i)].value) && !std::isfinite(v)) std::fprintf(stderr, "frame %d %s: misread rejected\n", i, a ? "y" : "x");
+      c[size_t(i)] = v;
     }
   }
   for (int i = 0; i < n; ++i) {

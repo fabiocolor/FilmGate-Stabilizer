@@ -597,14 +597,15 @@ LiveSettings liveSettings(Instance& in, double time, int width) {
   ls.fillGaps = std::max(0, std::min(12, ls.fillGaps));
   return ls;
 }
-// The reference frame and frames spread across the clip, used to find the edges.
+// The reference frame and frames close to it, used to find the edges. Nearby frames belong to
+// the same shot; a host's clip range can cover the whole media file (Resolve's Fusion page).
 std::vector<long> sampleTimes(const LiveSettings& ls) {
   std::vector<long> t{ls.reference};
-  if (ls.range[0] > -1e8 && ls.range[1] < 1e8 && ls.range[1] > ls.range[0]) {
-    for (int k = 1; k <= 5; ++k) {
-      const long s = std::lround(ls.range[0] + (ls.range[1] - ls.range[0]) * k / 6.0);
-      if (std::find(t.begin(), t.end(), s) == t.end()) t.push_back(s);
-    }
+  for (int d : {-12, 12, -30, 30, -48, 48}) {
+    const long s = ls.reference + d;
+    if (s < ls.range[0] || s > ls.range[1] || std::find(t.begin(), t.end(), s) != t.end()) continue;
+    t.push_back(s);
+    if (t.size() == 5) break;
   }
   return t;
 }
@@ -687,29 +688,24 @@ std::array<double, 2> liveCorrection(Instance& in, const LiveState& st, const Li
     return m;
   };
   auto inClip = [&](long when) { return when >= ls.range[0] && when <= ls.range[1]; };
-  // A reading from one edge only that jumps away from the frames around it, while those agree,
-  // is a misread. When both opposite edges moved together the film really moved: keep it.
-  auto trusted = [&](long when, int axis, const fgs::Reading& r) {
-    if (!std::isfinite(r.value)) return fgs::kNaN;
-    if (std::isfinite(r.a) && std::isfinite(r.b)) return r.value;
-    double nb[4];
-    const int off[4] = {-2, -1, 1, 2};
-    for (int k = 0; k < 4; ++k) nb[k] = inClip(when + off[k]) ? lookup(when + off[k], nullptr)[size_t(axis)].value : fgs::kNaN;
-    if (fgs::isSpike(r.value, nb, fgs::spikeThreshold(axis ? current.height() : current.width()))) {
-      logLine("live: frame %ld %s reading %.2f px rejected as a misread", when, axis ? "vertical" : "horizontal", r.value);
-      return fgs::kNaN;
-    }
-    return r.value;
+  // Each frame's reading is decided from the frames around it (fgs::resolveReading).
+  constexpr int K = 6;
+  auto resolved = [&](long when, int axis) {
+    std::vector<fgs::Reading> win;
+    for (int j = -K; j <= K; ++j) win.push_back(inClip(when + j) ? lookup(when + j, when + j == t ? &current : nullptr)[size_t(axis)] : fgs::Reading{});
+    const double v = fgs::resolveReading(win, K, fgs::spikeThreshold(axis ? current.height() : current.width()));
+    if (std::isfinite(win[K].value) && !std::isfinite(v))
+      logLine("live: frame %ld %s reading %.2f px rejected as a misread", when, axis ? "vertical" : "horizontal", win[K].value);
+    return v;
   };
-  const auto here = lookup(t, &current);
   std::array<double, 2> out{fgs::kNaN, fgs::kNaN};
   for (int axis = 0; axis < 2; ++axis) {
-    out[size_t(axis)] = trusted(t, axis, here[size_t(axis)]);
+    out[size_t(axis)] = resolved(t, axis);
     if (std::isfinite(out[size_t(axis)]) || ls.fillGaps == 0) continue;
     const int n = ls.fillGaps;
     std::vector<double> v(size_t(2 * n + 1), fgs::kNaN);
     for (int j = -n; j <= n; ++j)
-      if (j != 0 && inClip(t + j)) v[size_t(j + n)] = trusted(t + j, axis, lookup(t + j, nullptr)[size_t(axis)]);
+      if (j != 0 && inClip(t + j)) v[size_t(j + n)] = resolved(t + j, axis);
     out[size_t(axis)] = fgs::bridge(v, n);
     if (std::isfinite(out[size_t(axis)])) logLine("live: frame %ld %s filled from neighbouring frames", t, axis ? "vertical" : "horizontal");
   }
@@ -1159,7 +1155,8 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       // Live tracking reads the frames around this one, the reference frame and the frames
       // used to find the edges.
       const LiveSettings ls = liveSettings(inst, t, 1000);
-      std::vector<double> ranges{t - std::max(4, ls.fillGaps), t + std::max(4, ls.fillGaps)};
+      const int reach = 6 + std::max(6, ls.fillGaps);  // filling a gap decides neighbours from their own neighbours
+      std::vector<double> ranges{t - reach, t + reach};
       for (long s : sampleTimes(ls)) { ranges.push_back(double(s)); ranges.push_back(double(s)); }
       check(prop->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", int(ranges.size()), ranges.data()), "frames needed");
       return kOfxStatOK;
