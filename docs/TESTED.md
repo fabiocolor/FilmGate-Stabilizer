@@ -12,9 +12,15 @@ measurement noise.
 | Nuke Indie 17.1v2 | macOS, M5 Pro, Metal | All five clips |
 | Natron 2.5.0 (Intel build under Rosetta) | macOS, M5 Pro | All five clips. Natron passes linear-light pixels; the plugin handles both linear and encoded input. |
 
-The Windows x64 build passed the plugin test suite using the CPU. Resolve's Edit
-and Color pages, DustBuster+, Windows hosts and Linux still need to be tested
-with this version.
+The Windows x64 build passed the plugin test suite using the CPU. In
+DustBuster+ 15 for Windows, FilmGate appeared in the filter menu after we
+enabled OFX and added FilmGate to the whitelist. The host supplied fewer
+bytes per image row than its reported float format requires. FilmGate
+rejected all 120 MP4 frames and all 24 DPX frames, so DustBuster+ is
+unsupported in this build.
+
+Resolve's Edit and Color pages, other Windows host tests and Linux still
+need to be checked with this version.
 
 ## Version 1.3.0
 
