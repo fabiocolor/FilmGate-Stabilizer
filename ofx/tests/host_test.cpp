@@ -45,7 +45,11 @@ OfxStatus pGetIntN(OfxPropertySetHandle p, const char* k, int n, int* v) { for (
 OfxStatus pSetDoubleN(OfxPropertySetHandle p, const char* k, int n, const double* v) { for (int i = 0; i < n; ++i) pSetDouble(p, k, i, v[i]); return kOfxStatOK; }
 OfxStatus pGetDoubleN(OfxPropertySetHandle p, const char* k, int n, double* v) { for (int i = 0; i < n; ++i) if (auto s = pGetDouble(p, k, i, &v[i])) return s; return kOfxStatOK; }
 
-struct TestImage { Props props; std::vector<float> pixels; };
+struct TestImage {
+  Props props;
+  std::vector<float> pixels;
+  std::vector<uint8_t> packed;
+};
 struct Clip { Props props; std::map<long, TestImage*> frames; };
 struct Param { Props props; std::string text; int integer = 0; double real = 0; bool isDouble = false; };
 struct Effect { Props props; Clip source, output; std::map<std::string, Param> params; };

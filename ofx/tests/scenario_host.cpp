@@ -46,6 +46,10 @@ int main(int argc, char** argv) {
   verify(bool(spec), "case metadata");
   std::string field, depth;
   spec >> field >> depth;
+  const bool dustBuster = std::filesystem::exists(root + "/dustbuster");
+  const bool packedWindow = std::filesystem::exists(root + "/packed_window");
+  const int sampleBytes = dustBuster ? (depth == kOfxBitDepthShort ? 2 : 1) : 4;
+  const double maxSample = sampleBytes == 1 ? 255.0 : 65535.0;
   std::vector<double> times(n);
   for (auto& t : times) spec >> t;
   const size_t frameSize = size_t(w) * h * c;
@@ -75,7 +79,7 @@ int main(int argc, char** argv) {
 #endif
   verify(getter != nullptr, "load actual plugin binary");
   Props hostProps;
-  pSetString(H(hostProps), kOfxPropName, 0, "GateLock scenario contract host");
+  pSetString(H(hostProps), kOfxPropName, 0, dustBuster ? "Dustbuster" : "GateLock scenario contract host");
   OfxHost provider{H(hostProps), fetchSuite};
   OfxPlugin* plugin = getter(0);
   plugin->setHost(&provider);
@@ -85,6 +89,10 @@ int main(int argc, char** argv) {
   Props context;
   pSetString(H(context), kOfxImageEffectPropContext, 0, kOfxImageEffectContextFilter);
   verify(plugin->mainEntry(kOfxActionDescribe, handle, nullptr, nullptr) == kOfxStatOK, "describe");
+  if (dustBuster) {
+    const auto& offered = effect.props.strings.at(kOfxImageEffectPropSupportedPixelDepths);
+    verify(std::find(offered.begin(), offered.end(), depth) != offered.end(), "advertise the packed depth");
+  }
   verify(plugin->mainEntry(kOfxImageEffectActionDescribeInContext, handle, H(context), nullptr) == kOfxStatOK, "context");
   verify(plugin->mainEntry(kOfxActionCreateInstance, handle, nullptr, nullptr) == kOfxStatOK, "create");
   effect.params["analysis"].text = std::filesystem::exists(root + "/empty_path") ? "" : root + "/analysis.txt";
@@ -131,8 +139,23 @@ int main(int argc, char** argv) {
     pSetString(p, kOfxImageEffectPropComponents, 0, c == 3 ? kOfxImageComponentRGB : kOfxImageComponentRGBA);
     int bounds[] = {ox, oy, ox+w, oy+h};
     pSetIntN(p, kOfxImagePropBounds, 4, bounds);
-    pSetInt(p, kOfxImagePropRowBytes, 0, sign * pitch * 4);
+    pSetInt(p, kOfxImagePropRowBytes, 0, sign * pitch * sampleBytes);
     pSetPointer(p, kOfxImagePropData, 0, data);
+    if (dustBuster) {
+      im->packed.assign((size_t(pitch) * h + 32) * sampleBytes, 0xcd);
+      auto* first = im->packed.data() + (16 + (sign < 0 ? (h - 1) * pitch : 0)) * sampleBytes;
+      pSetPointer(p, kOfxImagePropData, 0, first);
+      if (pixels) {
+        for (int y = 0; y < h; ++y) {
+          auto* dst = first + (h - 1 - y) * sign * pitch * sampleBytes;
+          for (int x = 0; x < w * c; ++x) {
+            const auto value = static_cast<uint16_t>(std::lround(pixels[size_t(y) * w * c + x] * maxSample));
+            if (sampleBytes == 1) dst[x] = static_cast<uint8_t>(value);
+            else std::memcpy(dst + x * 2, &value, sizeof(value));
+          }
+        }
+      }
+    }
     if (gpu) {
       gatelock::cuda::CUdeviceptr pointer;
       gatelock::cuda::check(gatelock::cuda::driver().MemAlloc(&pointer, im->pixels.size()*4), "test allocation");
@@ -211,6 +234,16 @@ int main(int argc, char** argv) {
       pSetDoubleN(H(args), kOfxImageEffectPropRenderScale, 2, scales);
       int window[] = {ox, oy, ox+w, oy+h};
       if (std::filesystem::exists(root+"/partial_window")) ++window[0];
+      if (std::filesystem::exists(root + "/inclusive_window")) {
+        --window[2];
+        --window[3];
+      }
+      if (packedWindow) {
+        window[0] += 3;
+        window[1] += 5;
+        window[2] -= 7;
+        window[3] -= 2;
+      }
       pSetIntN(H(args), kOfxImageEffectPropRenderWindow, 4, window);
       pSetString(H(args), kOfxImageEffectPropFieldToRender, 0, std::filesystem::exists(root+"/action_both") ? kOfxImageFieldBoth : field.c_str());
       if (gpu) {
@@ -249,7 +282,22 @@ int main(int argc, char** argv) {
       double frameError = 0, identityError = 0, sumError = 0;
       for (int y = 0; y < h; ++y)
         for (int x = 0; x < w*c; ++x) {
-          float got = data[(h-1-y)*sign*pitch+x], want = expected[frameSize*i+size_t(y)*w*c+x];
+          const int index = (h - 1 - y) * sign * pitch + x;
+          float got;
+          if (dustBuster) {
+            const auto* sample = reinterpret_cast<const uint8_t*>(data) + index * sampleBytes;
+            uint16_t value = *sample;
+            if (sampleBytes == 2) std::memcpy(&value, sample, sizeof(value));
+            const int px = ox + x / c, py = oy + h - 1 - y;
+            if (packedWindow && (px < window[0] || py < window[1] || px >= window[2] || py >= window[3])) {
+              verify(value == (sampleBytes == 1 ? 0xcd : 0xcdcd), "wrote outside the packed output window");
+              continue;
+            }
+            got = float(value / maxSample);
+          } else {
+            got = data[index];
+          }
+          const float want = expected[frameSize*i+size_t(y)*w*c+x];
           verify(std::isfinite(got), "nonfinite output");
           frameError = std::max(frameError, double(std::abs(got-want)));
           sumError += std::abs(got-want);
@@ -264,6 +312,11 @@ int main(int argc, char** argv) {
         worst = std::max(worst, mean > liveTolerance ? 1.0 : 0.0);
       } else if (warningWant == -2 && !persistent.empty() && identityError == 0) ++bypassed;
       else worst = std::max(worst, frameError);
+      for (size_t j = 0; j < im->packed.size(); ++j) {
+        const size_t sample = j / sampleBytes;
+        const bool active = sample >= 16 && sample < size_t(16 + pitch * h) && (sample - 16) % pitch < size_t(w * c);
+        if (!active) verify(im->packed[j] == 0xcd, "packed output padding overwritten");
+      }
       for (size_t j = 0; j < im->pixels.size(); ++j) {
         bool active = j >= 16 && j < size_t(16+pitch*h) && (j-16)%pitch < size_t(w*c);
         if (!active) verify(im->pixels[j] == -9876.f, "output padding overwritten");
@@ -284,7 +337,7 @@ int main(int argc, char** argv) {
   for (auto& kv : effect.source.frames) delete kv.second;
   for (auto& kv : effect.output.frames) delete kv.second;
   std::cout << "max_error=" << worst << " warnings=" << warnings << " bypassed=" << bypassed << " total=" << n*repeats << " fetched=" << fetched << " released=" << released << "\n";
-  verify(worst < 3e-5, "output differs from independent Python reference");
+  verify(worst < (dustBuster ? 1.01 / maxSample : 3e-5), "output differs from independent Python reference");
   if (warningWant >= 0) verify((warningWant == 0 && warnings == 0) || (warningWant == 1 && warnings == n*repeats), "unexpected warning count");
   return 0;
 }

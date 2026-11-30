@@ -91,6 +91,15 @@ def generate(root, large=False):
     case('baseline_rgb')
     rgba = np.concatenate([source, np.ones((*source.shape[:3], 1), np.float32)], -1)
     case('opaque_rgba', rgba, shifted(rgba, -moves))
+    for name, depth, codes, sign in [('byte', 'OfxBitDepthByte', 255, 1),
+                                      ('short', 'OfxBitDepthShort', 65535, -1)]:
+        quantized = np.round(rgba * codes) / codes
+        want = np.round(np.clip(shifted(quantized, -moves), 0, 1) * codes) / codes
+        name = 'dustbuster_' + name
+        case(name, quantized, want, depth=depth, mode=1, sign=sign, pad=7)
+        (root/name/'dustbuster').touch()
+        window = 'packed_window' if sign < 0 else 'inclusive_window'
+        (root/name/window).touch()
     case('transparent_border',rgba,shifted(rgba,-moves,opaque_border=False))
     (root/'transparent_border'/'transparent_border').touch()
     # An isolated transparent pixel between the old 7-pixel opacity samples.

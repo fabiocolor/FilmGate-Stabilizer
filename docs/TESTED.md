@@ -12,12 +12,16 @@ measurement noise.
 | Nuke Indie 17.1v2 | macOS, M5 Pro, Metal | All five clips |
 | Natron 2.5.0 (Intel build under Rosetta) | macOS, M5 Pro | All five clips. Natron passes linear-light pixels; the plugin handles both linear and encoded input. |
 
-The Windows x64 build passed the plugin test suite using the CPU. In
-DustBuster+ 15 for Windows, FilmGate appeared in the filter menu after we
-enabled OFX and added FilmGate to the whitelist. The host supplied fewer
-bytes per image row than its reported float format requires. FilmGate
-rejected all 120 MP4 frames and all 24 DPX frames, so DustBuster+ is
-unsupported in this build.
+### DustBuster+ 15 for Windows
+
+DustBuster+ 15.0.37 rendered the full 120-frame MP4 clip and the 24-frame
+10-bit DPX sequence at 1440 × 1080. Both use the plugin's live tracking.
+The OpenFX effect processes these formats on the CPU.
+
+In DustBuster+, open **Configuration → General** and enable **OFX plugins**.
+Under **Edit OFX whitelist**, add `FilmGateStabilizer` under `[bundles]`
+and `com.fabiocolor.filmgatestabilizer` under `[plugins]`. Restart DustBuster+
+and choose **FabioColor → FilmGate Stabilizer** in the filter menu.
 
 Resolve's Edit and Color pages, other Windows host tests and Linux still
 need to be checked with this version.
@@ -32,8 +36,7 @@ need to be checked with this version.
 
 Earlier builds ran in Resolve Studio 21.0.4 on Windows and Ubuntu 24.04, and
 in Nuke Indie 17.1v2 on Ubuntu. The plugin can use CUDA on NVIDIA hardware,
-Metal on macOS or its CPU renderer. Hosts must provide full-resolution float
-images for the correction.
+Metal on macOS or its CPU renderer. The 1.3.0 build requires full-resolution float images.
 
 On macOS the install location is `/Library/OFX/Plugins`. On Windows it is
 `Common Files\OFX\Plugins` under 64-bit Program Files. Linux defaults to
