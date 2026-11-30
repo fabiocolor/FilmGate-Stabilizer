@@ -1,12 +1,12 @@
 # FilmGate Stabilizer
 
-FilmGate Stabilizer removes gate weave from overscanned film scans. Add it to a clip in DaVinci Resolve or Nuke. It finds the edges of the film frame, or the perforations, and holds them still. There is nothing to track and no setup file.
+FilmGate Stabilizer steadies overscanned film in DaVinci Resolve, Nuke, Natron and DustBuster+. Add it to a clip with a visible frame edge and play it. On scans where the sprocket holes are easier to see, switch **Track** to **Perforations**.
 
 ## Before and after
 
 ### Ellis Island landing
 
-A 1903 transfer with no sprocket holes. Only thin strips of the frame edge survive. Watch the railings half a second in: the whole frame jumps 52 pixels. With FilmGate the jump is gone. Vertical movement of the scene fell from 10.4 to 4.5 pixels between frames.
+A 1903 transfer with no sprocket holes. Only thin strips of the frame edge survive. Watch the railings half a second in. The largest jump falls from 52 pixels to under 9. Vertical movement of the scene fell from 10.4 to 4.5 pixels between frames.
 
 ![Ellis Island transfer, original and stabilized](assets/examples/ellis-island-lower-edge.webp)
 
@@ -46,13 +46,15 @@ Settings: Track set to Perforations. · [Play the comparison](assets/examples/al
 
 ## Install
 
-| Platform | Download |
-|---|---|
-| macOS, Apple Silicon and Intel | [Mac installer (.pkg)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
-| Windows x64 | [Windows installer (.exe)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
-| Linux x86-64 | [Linux installer (.tar.gz)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
+Choose the package for your system from the [downloads page](https://github.com/fabiocolor/FilmGate-Stabilizer/releases). Choose version 1.4 or later for the workflow below. Close your host application before installing, then reopen it.
 
-Close Resolve or Nuke and run the installer. On Linux, extract the archive and run `sudo ./install.sh` in the extracted folder. The Mac package is not notarized and the Windows installer is not signed. [Tested systems](docs/TESTED.md)
+| System | Installer |
+|---|---|
+| macOS, Apple Silicon or Intel | Open the `.pkg`. The installer is not notarized. |
+| Windows x64 | Run the `.exe`. The installer is unsigned. |
+| Linux x86-64 | Extract the `.tar.gz` and run `sudo ./install.sh` inside the extracted folder. |
+
+[Host compatibility and DustBuster+ setup](docs/TESTED.md)
 
 ## Use it
 

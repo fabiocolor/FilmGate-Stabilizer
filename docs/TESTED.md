@@ -2,36 +2,30 @@
 
 ## Version 1.4.0 (in preparation)
 
-The plugin's own measurement (no tracking file) was tested on the five example
-clips in these hosts. Each one steadied the clips by the same amount, within
-measurement noise.
+The macOS, Windows x64 and Linux x86-64 installers were checked on a clean installation and as an upgrade from 1.3.
 
-| Host | System | Result |
+| System | Host | What worked |
 |---|---|---|
-| DaVinci Resolve Studio 21.1.1, Fusion page | macOS, M5 Pro, Metal | All five clips |
-| Nuke Indie 17.1v2 | macOS, M5 Pro, Metal | All five clips |
-| Natron 2.5.0 (Intel build under Rosetta) | macOS, M5 Pro | All five clips. Natron passes linear-light pixels; the plugin handles both linear and encoded input. |
+| macOS, Apple Silicon | DaVinci Resolve Studio 21.1.1 | Fusion rendered all five [film examples](EXAMPLES.md). The Edit page ran the steam-whistle and Ellis Island clips. The 36-frame Ellis Island export was checked against the original. FilmGate used Metal. |
+| macOS, Apple Silicon | Nuke Indie 17.1v2 and Natron 2.5.0 | Both rendered all five examples. Natron ran under Rosetta. |
+| Windows 11 x64 | DaVinci Resolve Studio 21.1.2 | Edit steadied the steam-whistle clip with the defaults. Color steadied the night shot with **Track → Perforations**. Fusion rendered the Ellis Island shot with **Search Range** at 5%. A project saved in 1.3 with a tracking file gave identical pixels when reopened in 1.4. |
+| Windows x64 | DustBuster+ 15 | Rendered an 8-bit MP4 and two 10-bit DPX sequences using frame edges and perforations. |
+| Linux x86-64 | Natron 2.5.0 | Rendered the steam-whistle and night shots at their scan dimensions. In the Write node, choose **Format Type → Input Format** to keep the full scan. |
+
+On the same 24-frame night excerpt, the right picture edge moved 4.77 pixels between frames before stabilization, 0.63 pixels in Windows Resolve and DustBuster+, and 0.55 in Linux Natron. These figures are the 95th percentile across 23 frame transitions.
+
+Linux Resolve, Resolve’s macOS Color page, and Intel Mac hardware still need a native 1.4 render check. On Linux, Natron 2.5’s command-line renderer crashed on exit after writing the complete sequences. A render with FilmGate absent also crashed on exit.
 
 ### DustBuster+ 15 for Windows
 
-DustBuster+ 15.0.37 rendered the full 120-frame MP4 clip and the 24-frame
-10-bit DPX sequence at 1440 × 1080. Both use the plugin's live tracking.
-The OpenFX effect processes these formats on the CPU.
-
-In DustBuster+, open **Configuration → General** and enable **OFX plugins**.
-Under **Edit OFX whitelist**, add `FilmGateStabilizer` under `[bundles]`
-and `com.fabiocolor.filmgatestabilizer` under `[plugins]`. Restart DustBuster+
-and choose **FabioColor → FilmGate Stabilizer** in the filter menu.
-
-Resolve's Edit and Color pages, other Windows host tests and Linux still
-need to be checked with this version.
+Open **Configuration → General** and enable **OFX plugins**. Under **Edit OFX whitelist**, add `FilmGateStabilizer` under `[bundles]` and `com.fabiocolor.filmgatestabilizer` under `[plugins]`. Restart DustBuster+ and choose **FabioColor → FilmGate Stabilizer** in the filter menu.
 
 ## Version 1.3.0
 
 | Platform | Package | Verified use |
 |---|---|---|
 | macOS | Universal installer for Apple Silicon and Intel, minimum macOS 12 | On an M5 Pro, Resolve Studio 21.1.1 rendered the two film examples on the Fusion page using Metal. Nuke Indie 17.1v2 loaded the packaged plugin and rendered three frames. Intel hardware still needs a host test. |
-| Windows x64 | Windows installer, 64-bit OFX bundle | The plugin extracted from the installer rendered on Windows using the CPU. Testing this package inside Resolve or Nuke is still pending. |
+| Windows x64 | Windows installer, 64-bit OFX bundle | Resolve Studio 21.1.2 on Windows 11 loaded the installed plugin. Both 12-frame Fusion renders completed. The test frame moved 14 pixels horizontally and 12 vertically with the effect off and stayed still with it on. |
 | Linux x86-64 | Tar archive with an install script, built for glibc 2.28 | The install script and installed plugin were tested on x86-64 Linux. The plugin rendered using the CPU. Testing this package inside Resolve or Nuke is still pending. |
 
 Earlier builds ran in Resolve Studio 21.0.4 on Windows and Ubuntu 24.04, and
