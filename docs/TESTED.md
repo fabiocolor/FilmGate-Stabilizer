@@ -1,5 +1,13 @@
 # Host compatibility
 
+## Version 1.4.0 (in preparation)
+
+The plugin's own measurement (no tracking file) was tested in DaVinci Resolve
+Studio 21.1.1 on the Fusion page, on an M5 Pro Mac with Metal, on the five
+example clips. It was also tested in the plugin test host on macOS with the CPU
+and Metal paths. Resolve's Edit and Color pages, Nuke, Windows and Linux still
+need to be tested with this version.
+
 ## Version 1.3.0
 
 | Platform | Package | Verified use |

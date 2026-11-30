@@ -1,77 +1,87 @@
 # FilmGate Stabilizer
 
-FilmGate Stabilizer corrects gate weave in overscanned film. Choose a part of the film that should stay steady, such as a perforation, a printed frame line or the edge of the aperture. The analyzer measures how it moves. The OpenFX plugin applies the correction in DaVinci Resolve or Nuke.
+FilmGate Stabilizer removes gate weave from overscanned film scans. Add it to a clip in DaVinci Resolve or Nuke. It finds the edges of the film frame, or the perforations, and holds them still. There is nothing to track and no setup file.
 
 ## Before and after
 
 ### Ellis Island landing
 
-A narrow strip of the lower frame edge survives in this transfer. There are no visible sprocket holes. FilmGate follows that strip vertically while the passengers step onto the dock. Watch the horizontal railings above them about half a second in, when the whole frame jumps.
+A 1903 transfer with no sprocket holes. Only thin strips of the frame edge survive. Watch the railings half a second in: the whole frame jumps 52 pixels. With FilmGate the jump is gone. Vertical movement of the scene fell from 10.4 to 4.5 pixels between frames.
 
-![Full frames of the Ellis Island transfer with the plugin bypassed and enabled](assets/examples/ellis-island-lower-edge.webp)
+![Ellis Island transfer, original and stabilized](assets/examples/ellis-island-lower-edge.webp)
 
-[Play the four-second comparison](assets/examples/ellis-island-lower-edge.mp4) · [Source and settings](docs/EXAMPLES.md#ellis-island-landing)
+Settings: Search Range 5%, because the jump is large. Everything else is at its default. · [Play the comparison](assets/examples/ellis-island-lower-edge.mp4)
 
-### Using a surviving film edge
+### Steam whistle, Westinghouse works
 
-Follow the right edge of a steam-whistle scan to correct sideways weave, then follow the right edge of the colour picture in *Al son de los diablos* to steady a street dance. Each example shows where to place the search area before playing the full frames side by side.
+The right edge of the frame survives above the roof. FilmGate finds it and removes the sideways weave. Watch the rim of the whistle. Sideways movement of the scene fell from 9.9 to 1.2 pixels between frames.
 
-![Where to place the search area on two scans, then each result side by side](assets/examples/using-a-surviving-film-edge.webp)
+![Steam whistle, original and stabilized](assets/examples/steam-whistle-right-edge.webp)
 
-[Watch the full 32-second walkthrough](assets/examples/using-a-surviving-film-edge.mp4) · [Follow along with the settings](docs/EXAMPLES.md#using-a-surviving-film-edge)
+Settings: all defaults. · [Play the comparison](assets/examples/steam-whistle-right-edge.mp4)
 
-### A moving shot on a 35 mm trailer
+### *Al son de los diablos*, street dance on 16 mm colour
 
-In *La muralla verde*, a man crosses the frame while the top of the picture bobs up and down. The analyzer follows two perforations. Watch the upper frame line in the detail view and the movement of the man in the full picture.
+Dancers in devil masks cross a street while the picture drifts from side to side. FilmGate holds the frame edges. The perforations, which it does not measure, moved 4.2 pixels between frames in the scan and 0.9 pixels after.
 
-![Original and stabilized trailer scan, with a detail of the top edge](assets/examples/la-muralla-verde.webp)
+![Street dance, original and stabilized](assets/examples/al-son-de-los-diablos-right-edge.webp)
 
-[Play the trailer comparison at 24 fps](assets/examples/la-muralla-verde.mp4)
+Settings: Correct set to Horizontal Only. · [Play the comparison](assets/examples/al-son-de-los-diablos-right-edge.mp4)
 
-### A night scene on 16 mm
+### *La muralla verde*, 35 mm trailer
 
-In *Al son de los diablos*, the dancers move against a dark background. Two perforations remain visible on the left. The analyzer follows them to steady the shot. The detail shows the right edge of the picture, away from both tracking marks.
+The top of the picture bobs up and down while a man crosses the frame. FilmGate follows the perforations. The upper frame line, shown in the detail, moved 15.1 pixels between frames in the scan and 2.1 pixels after.
 
-![Original and stabilized night scene, with a detail of the right picture edge](assets/examples/al-son-de-los-diablos.webp)
+![Trailer scan, original and stabilized, with a detail of the top edge](assets/examples/la-muralla-verde.webp)
 
-[Play the dance comparison at 24 fps](assets/examples/al-son-de-los-diablos.mp4) · [More examples and settings](docs/EXAMPLES.md)
+Settings: Track set to Perforations. · [Play the comparison](assets/examples/la-muralla-verde.mp4)
+
+### *Al son de los diablos*, night scene on 16 mm
+
+The dark sky blends into the border, but the perforations stay visible. FilmGate follows them. The right edge of the picture, shown in the detail, moved 4.1 pixels between frames in the scan and 0.9 pixels after.
+
+![Night scene, original and stabilized, with a detail of the right picture edge](assets/examples/al-son-de-los-diablos.webp)
+
+Settings: Track set to Perforations. · [Play the comparison](assets/examples/al-son-de-los-diablos.mp4) · [How these were measured, and more examples](docs/EXAMPLES.md)
 
 ## Install
 
 | Platform | Download |
 |---|---|
-| macOS, Apple Silicon and Intel | [Mac installer (.pkg)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/download/v1.3.0/FilmGateStabilizer-1.3.0-macOS.pkg) |
-| Windows x64 | [Windows installer (.exe)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/download/v1.3.0/FilmGateStabilizer-1.3.0-windows-x64.exe) |
-| Linux x86-64 | [Linux installer (.tar.gz)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/download/v1.3.0/FilmGateStabilizer-1.3.0-linux-x86_64.tar.gz) |
+| macOS, Apple Silicon and Intel | [Mac installer (.pkg)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
+| Windows x64 | [Windows installer (.exe)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
+| Linux x86-64 | [Linux installer (.tar.gz)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest) |
 
-Close the host and run the installer. On Linux, extract the archive and run `sudo ./install.sh` inside the extracted folder. Reopen Resolve or Nuke and look for **FabioColor → FilmGate Stabilizer**.
+Close Resolve or Nuke and run the installer. On Linux, extract the archive and run `sudo ./install.sh` in the extracted folder. The Mac package is not notarized and the Windows installer is not signed. [Tested systems](docs/TESTED.md)
 
-The installers include the plugin, the Python analyzer and the [presets](presets/). To analyze a scan, set up Python and FFmpeg once. See [Analyzer setup](docs/USER_GUIDE.md#analyzer-setup) and [tested systems](docs/TESTED.md). The Mac package is unnotarized and the Windows installer is unsigned.
+## Use it
 
-## Use it on a scan
+1. Add **FabioColor → FilmGate Stabilizer** to the clip. Put it before any resize, retime or dissolve.
+2. Play the clip.
 
-1. Copy a [preset](presets/README.md) and set its coordinates in pixels from the top-left corner of your scan. For clear aperture edges, set `gate_box` to the left, top, right and bottom edges of the picture. For a dark scene, place the tracking rectangles on visible perforations.
-2. Run the analyzer on the full-resolution clip. From a source checkout with the dependencies installed, use the command below. For an installed copy, use the [commands for your system](docs/USER_GUIDE.md#analyzer-setup).
+Most scans need nothing more. If something looks wrong:
 
-   ```sh
-   python3 film_gate_stabilizer.py --input clip.mov --config my-scan.json --output analysis
-   ```
-
-3. Open `analysis/review.txt` to see which frames need a look.
-4. Add the plugin before resizing, retiming or dissolving the shot. Choose `analysis/FilmGateStabilizer.ofx.txt` under **Scan Analysis File**. For a perforation or frame-line preset, select **Use Frame Numbers** and set **Tracking Frame Offset**. If analysis frame 1 belongs to host frame 0, enter 1.
+- **Dark scene, or the picture runs into the border:** set **Track** to **Perforations** and choose the side they are on.
+- **The film jumps a lot:** raise **Search Range**.
+- **One direction does not weave:** set **Correct** to the other direction only.
+- **One edge is not a real frame edge** (for example a door frame close to the border): turn that edge off.
+- **You want another frame's framing:** set **Reference Frame** to that frame.
 
 ## Plugin controls
 
 | Control | What it does |
 |---|---|
-| Scan Analysis File | Opens the tracking file written by the analyzer. |
-| Find Tracking Frame | **Match by Image** recognises a frame from its borders and picture. **Use Frame Numbers** matches it by timeline frame number. |
-| Tracking Frame Offset | Adds this number to the host frame to get the analysis frame. |
-| Fill Exposed Edges | Fills the uncovered edge of an opaque scan with black. Turn it off for transparency. |
-| Resampling Lobes | Sets the length of the windowed-sinc filter, from 2 to 32 lobes. The default is 32. |
+| Track | **Frame Edges** follows the edges of the exposed frame. **Perforations** follows the sprocket holes. |
+| Left, Right, Top, Bottom Edge | Which frame edges to use. An edge that is not visible is skipped by itself. |
+| Perforation Side | Which side the perforations are on. |
+| Correct | Horizontal and vertical, or one direction only. |
+| Reference Frame | The frame whose position is kept. Every other frame is lined up with it. |
+| Search Range (%) | How far an edge may move from frame to frame, as a percentage of the frame width. |
+| Strength | How much of the movement to remove. |
+| Fill Gaps (Frames) | When a frame cannot be read, such as at a splice, take its position from frames up to this many frames away. |
+| Fill Exposed Edges | Fills the edge uncovered by the shift with black. Turn it off for transparency. |
+| Resampling Lobes | Length of the windowed-sinc filter that moves the picture, from 2 to 32. The default, 32, keeps grain sharp. |
 
-## More
-
-[User guide](docs/USER_GUIDE.md) · [Examples](docs/EXAMPLES.md) · [Build from source](docs/BUILD.md) · [Release notes](docs/RELEASE_NOTES.md) · [Report an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
+[User guide](docs/USER_GUIDE.md) · [Examples](docs/EXAMPLES.md) · [Command-line analyzer](docs/ANALYZER.md) · [Build from source](docs/BUILD.md) · [Release notes](docs/RELEASE_NOTES.md) · [Report an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 
 The software uses the [MIT licence](LICENSE). The [OpenFX headers](ofx/vendor/openfx/LICENSE.md) have their own licence. The film excerpts are shown as demonstrations. Their rights remain with their respective owners.
