@@ -100,12 +100,32 @@ struct Cached {
 };
 std::mutex cacheMutex;
 std::map<std::string, Cached> cache;
+// Hosts pass file paths as UTF-8. On Windows a narrow path is read in the system code
+// page, so a folder such as "Películas" would not open; convert to UTF-16 there.
+bool readFile(const std::string& path, std::string& bytes) {
+#ifdef _WIN32
+  const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+  std::wstring wide(n > 0 ? size_t(n) : 0, L'\0');
+  FILE* f = n > 0 && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, &wide[0], n) > 0
+                ? _wfopen(wide.c_str(), L"rb") : nullptr;
+  if (!f) f = std::fopen(path.c_str(), "rb");  // a host that passes the system code page
+#else
+  FILE* f = std::fopen(path.c_str(), "rb");
+#endif
+  if (!f) return false;
+  bytes.clear();
+  char buffer[65536];
+  for (size_t got; (got = std::fread(buffer, 1, sizeof buffer, f)) > 0;) bytes.append(buffer, got);
+  const bool ok = !std::ferror(f);
+  std::fclose(f);
+  return ok;
+}
+
 std::shared_ptr<const Analysis> loadAnalysis(const std::string& path) {
   // CopyFile on Windows can preserve both size and last-write time. Compare the
   // actual bytes so an externally replaced analysis cannot reuse stale shifts.
-  std::ifstream file(path, std::ios::binary);
-  require(bool(file), "Cannot find the tracking data file " + path);
-  const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  std::string bytes;
+  require(readFile(path, bytes), "Cannot find the tracking data file " + path);
   {
     std::lock_guard<std::mutex> lock(cacheMutex);
     auto it = cache.find(path);
@@ -155,6 +175,12 @@ bool projectRectangle(OfxImageEffectHandle e, double rect[4]) {
 
 bool isDustBuster() {
   return hostName == "Dustbuster";
+}
+
+// Resolve does not show an effect's persistent messages, so a read-only Status line in the
+// Inspector says what the effect follows, or why it leaves the clip as it is.
+bool isResolve() {
+  return hostName.find("DaVinciResolve") != std::string::npos || hostName.find("DaVinci Resolve") != std::string::npos;
 }
 
 template<class Sample>
@@ -331,7 +357,8 @@ struct Instance {
   OfxImageClipHandle source = nullptr, output = nullptr;
   OfxParamHandle analysis = nullptr, matching = nullptr, offset = nullptr, lobes = nullptr, opaqueBorder = nullptr;
   OfxParamHandle track = nullptr, perfSide = nullptr, edge[4] = {nullptr, nullptr, nullptr, nullptr}, axes = nullptr,
-                 reference = nullptr, search = nullptr, strength = nullptr, fillGaps = nullptr;
+                 reference = nullptr, search = nullptr, strength = nullptr, fillGaps = nullptr, status = nullptr;
+  std::string lastStatus, lastMessage;  // guarded by mutex
   std::shared_ptr<LiveState> live;  // replaced, never edited in place, so renders can share it
   std::mutex mutex;  // guards `lock` only; never held while the host is asked for images
   Lock lock;
@@ -345,8 +372,38 @@ Instance& instance(OfxImageEffectHandle e) {
   return *static_cast<Instance*>(p);
 }
 
-void message(OfxImageEffectHandle e, const char* type, const std::string& text) {
+// Thumbnails (Resolve renders 312x176 timeline thumbnails through effects) can see a
+// different picture from the viewer; only renders at least this wide update the Status line.
+thread_local bool statusFromThisRender = true;
+const char* const kStatusDefault = "Shown after a frame is rendered";
+// Clip-level state only (what is followed, or why nothing is): never per frame, so a host
+// that re-renders after a parameter change does not keep re-rendering.
+void status(OfxImageEffectHandle e, const std::string& text) {
+  void* p = nullptr;
+  if (!params || !params->paramSetValue || prop->propGetPointer(effectProps(e), kOfxPropInstanceData, 0, &p) != kOfxStatOK || !p) return;
+  Instance& in = *static_cast<Instance*>(p);
+  if (!in.status || !statusFromThisRender) return;
+  {
+    std::lock_guard<std::mutex> guard(in.mutex);
+    if (in.lastStatus == text) return;
+    in.lastStatus = text;
+  }
+  params->paramSetValue(in.status, text.c_str());
+}
+// `brief` (about 30 characters, what fits the Inspector) replaces the Status line; empty
+// leaves it, for messages about one frame.
+void message(OfxImageEffectHandle e, const char* type, const std::string& text, const std::string& brief) {
   if (messages && messages->setPersistentMessage) messages->setPersistentMessage(e, type, "", "%s", text.c_str());
+  void* p = nullptr;
+  bool changed = true;
+  if (prop->propGetPointer(effectProps(e), kOfxPropInstanceData, 0, &p) == kOfxStatOK && p) {
+    Instance& in = *static_cast<Instance*>(p);
+    std::lock_guard<std::mutex> guard(in.mutex);
+    changed = in.lastMessage != text;
+    in.lastMessage = text;
+  }
+  if (changed) logLine("message: %s", text.c_str());
+  if (!brief.empty()) status(e, brief);
 }
 void clearMessage(OfxImageEffectHandle e) {
   if (messages && messages->clearPersistentMessage) messages->clearPersistentMessage(e);
@@ -832,7 +889,7 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
       st = prepareLive(in, ls, src, time);
     } catch (const std::exception& x) {
       copyThrough(src, dst);
-      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: ") + x.what());
+      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: ") + x.what(), "Reference frame unreadable");
       return kOfxStatOK;
     }
     if (ls.track == 0) {
@@ -842,17 +899,27 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
       for (int k = 0; k < 4; ++k) if (ls.edge[k]) { if (st->geometry.found[k]) ++usable; else missing += std::string(missing.empty() ? "" : ", ") + names[k]; }
       if (!usable) {
         copyThrough(src, dst);
-        message(e, kOfxMessageWarning, "FilmGate Stabilizer: no frame edge found. Turn on more edges, choose another reference frame, or track the perforations.");
+        message(e, kOfxMessageWarning, "FilmGate Stabilizer: no frame edge found. Turn on more edges, choose another reference frame, or track the perforations.",
+                "No frame edge found");
         return kOfxStatOK;
       }
-      if (!missing.empty()) message(e, kOfxMessageWarning, "FilmGate Stabilizer: no " + missing + " frame edge found; the other edges are used.");
-      else clearMessage(e);
+      std::string followed, brief;
+      for (int k = 0; k < 4; ++k)
+        if (ls.edge[k] && st->geometry.found[k]) {
+          followed += std::string(followed.empty() ? "" : ", ") + names[k];
+          brief += std::string(brief.empty() ? "" : "+") + names[k];
+        }
+      brief = usable == 4 ? "Following all 4 edges" : "Following " + brief + (usable > 1 ? " edges" : " edge");
+      if (!missing.empty()) message(e, kOfxMessageWarning, "FilmGate Stabilizer: no " + missing + " frame edge found; following the " + followed + " edge" + (usable > 1 ? "s." : "."), brief);
+      else { clearMessage(e); status(e, brief); }
     } else if (!st->strip.found) {
       copyThrough(src, dst);
-      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: no perforations found on the ") + (ls.perfSide ? "right" : "left") + " side.");
+      message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: no perforations found on the ") + (ls.perfSide ? "right" : "left") + " side.",
+              std::string("No perforations found (") + (ls.perfSide ? "right)" : "left)"));
       return kOfxStatOK;
     } else {
       clearMessage(e);
+      status(e, std::string("Following ") + (ls.perfSide ? "right" : "left") + " perforations");
     }
     std::string note;
     const auto c = liveCorrection(in, *st, ls, src, time, note);
@@ -871,7 +938,8 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
     // This is a successful identity render with a recoverable diagnostic.
     // Nuke treats a persistent Error as a failed node and may block its next
     // evaluation, even after the user corrects the file path.
-    message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: ") + x.what());
+    message(e, kOfxMessageWarning, std::string("FilmGate Stabilizer: ") + x.what(),
+            std::string(x.what()).rfind("Cannot find", 0) == 0 ? "Tracking file not found" : "Tracking file unreadable");
     logLine("cannot load %s: %s", path.c_str(), x.what());
     return kOfxStatOK;
   }
@@ -880,7 +948,8 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
   if (std::abs(double(src.height()) / a.height - s) > 1e-3) {
     copyThrough(src, dst);
     message(e, kOfxMessageWarning, "FilmGate Stabilizer: picture is " + std::to_string(src.width()) + "x" + std::to_string(src.height()) +
-                                     ", tracking file is " + std::to_string(a.width) + "x" + std::to_string(a.height) + "; aspect ratios differ.");
+                                     ", tracking file is " + std::to_string(a.width) + "x" + std::to_string(a.height) + "; aspect ratios differ.",
+            "Tracking file: other size");
     return kOfxStatOK;
   }
   bool logFirst = false;
@@ -901,10 +970,11 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
   const long index = resolveIndex(e, in, analysis, path, time, src, s, note);
   if (index < 0) {
     copyThrough(src, dst);
-    message(e, kOfxMessageWarning, "FilmGate Stabilizer: frame left uncorrected: " + note);
+    message(e, kOfxMessageWarning, "FilmGate Stabilizer: frame left uncorrected: " + note, "Tracking file: no match here");
     return kOfxStatOK;
   }
   clearMessage(e);
+  status(e, "Using the tracking file");
   const Frame& f = a.frames[size_t(index)];
   const double dx = f.valid ? f.dx * s : 0.0, dy = f.valid ? f.dy * s : 0.0;
   const Similarity map(f, a, s);
@@ -989,6 +1059,11 @@ OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
     }
   } else std::copy(dst.bounds, dst.bounds + 4, window);
   if (fx->abort && fx->abort(e)) throw Error(kOfxStatFailed, "render aborted");
+  struct StatusScope {
+    bool previous = statusFromThisRender;
+    explicit StatusScope(int width) { statusFromThisRender = width >= 480; }
+    ~StatusScope() { statusFromThisRender = previous; }
+  } statusScope(src.width());
   const auto status = renderPixels(e, in, src, dst, time, stream);
   if (status == kOfxStatOK) dst.storeOutput(window);
   return status;
@@ -1014,6 +1089,20 @@ void defineParams(OfxImageEffectHandle e) {
     setInt(p, kOfxParamPropDefault, def);
     setInt(p, kOfxParamPropAnimates, 0);
   };
+  if (isResolve()) {
+    check(params->paramDefine(ps, kOfxParamTypeString, "status", &p), "define status");
+    setString(p, kOfxPropLabel, "Status");
+    setString(p, kOfxParamPropHint, "What FilmGate Stabilizer follows on this clip, or why it leaves the clip unchanged.");
+    // A disabled single line: Resolve's Edit and Color pages and its Fusion page all show the
+    // text (Fusion shows a label-mode string as its name only).
+    setString(p, kOfxParamPropStringMode, kOfxParamStringIsSingleLine);
+    setInt(p, kOfxParamPropEnabled, 0);
+    setString(p, kOfxParamPropDefault, kStatusDefault);
+    setInt(p, kOfxParamPropAnimates, 0);
+    setInt(p, kOfxParamPropPersistant, 0);
+    setInt(p, kOfxParamPropEvaluateOnChange, 0);
+    prop->propSetInt(p, kOfxParamPropCanUndo, 0, 0);
+  }
   choice("track", "Track", "Frame Edges follows the edges of the exposed frame. Perforations follows the sprocket holes, "
          "which stay visible in dark scenes.", {"Frame Edges", "Perforations"}, 0);
   choice("perf_side", "Perforation Side", "Which side of the frame the perforations are on.", {"Left", "Right"}, 0);
@@ -1202,6 +1291,12 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       check(params->paramGetHandle(ps, "search", &in->search, nullptr), "search param");
       check(params->paramGetHandle(ps, "strength", &in->strength, nullptr), "strength param");
       check(params->paramGetHandle(ps, "fill_gaps", &in->fillGaps, nullptr), "fill gaps param");
+      if (isResolve() && params->paramGetHandle(ps, "status", &in->status, nullptr) != kOfxStatOK) in->status = nullptr;
+      // Resolve saves the Status text with the project; start from the default on every load.
+      if (in->status && params->paramSetValue) {
+        in->lastStatus = kStatusDefault;
+        params->paramSetValue(in->status, kStatusDefault);
+      }
       check(prop->propSetPointer(effectProps(e), kOfxPropInstanceData, 0, in), "store instance");
       return kOfxStatOK;
     }
@@ -1280,7 +1375,10 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
   } catch (const Error& x) {
     logLine("%s failed: %s", action, x.what());
     if (e && std::strcmp(action, kOfxActionDescribe) && std::strcmp(action, kOfxImageEffectActionDescribeInContext))
-      message(e, kOfxMessageError, std::string("FilmGate Stabilizer: ") + x.what());
+      message(e, kOfxMessageError, std::string("FilmGate Stabilizer: ") + x.what(),
+              // A cancelled render (Resolve cancels them while scrubbing) leaves Status as it is.
+              std::strstr(x.what(), "aborted") ? "" :
+              std::strstr(x.what(), "progressive") || std::strstr(x.what(), "field") ? "Interlaced: deinterlace first" : "Error: see the log file");
     return x.status == kOfxStatOK ? kOfxStatFailed : x.status;
   } catch (const std::exception& x) {
     logLine("%s failed: %s", action, x.what());
@@ -1296,6 +1394,19 @@ OfxPlugin plugin = {kOfxImageEffectPluginApi, 1, "com.fabiocolor.filmgatestabili
 #define EXPORT __declspec(dllexport)
 #else
 #define EXPORT __attribute__((visibility("default")))
+#endif
+
+#if defined(__linux__)
+// Hosts scan plugins by loading and unloading them (Resolve's OFXLoader does so in a separate
+// process that then exits). Static destructors are registered with the C library against this
+// library's handle; a GCC build removes them at unload through crtbeginS, but some toolchains
+// (zig's, used for the glibc 2.28 release build) do not. Left registered, exit() would call into
+// the unloaded library and crash the scanner, so Resolve would never list the plugin. Running
+// them here at unload is harmless where crtbeginS already did: the second call finds nothing.
+// Bound by assembler name: GCC declares __dso_handle implicitly and rejects a redeclaration.
+extern "C" char fgsDsoHandle asm("__dso_handle") __attribute__((visibility("hidden")));
+extern "C" void __cxa_finalize(void*);
+__attribute__((destructor)) static void finalizeStaticsAtUnload() { __cxa_finalize(&fgsDsoHandle); }
 #endif
 extern "C" EXPORT int OfxGetNumberOfPlugins() { return 1; }
 extern "C" EXPORT OfxPlugin* OfxGetPlugin(int index) { return index == 0 ? &plugin : nullptr; }
