@@ -51,12 +51,13 @@ Add **FilmGate Stabilizer** (group **FabioColor**) to the clip.
 
 - **DaVinci Resolve:** Effects → OpenFX → FabioColor, on the Edit, Color or
   Fusion page.
-- **Nuke:** Tab → "FilmGate Stabilizer".
+- In Nuke or Natron, press Tab in the node graph, search for **FilmGate Stabilizer** and connect it after the footage reader.
+- In DustBuster+, choose **FabioColor → FilmGate Stabilizer** in the filter menu. If the effect is missing, enable it in the [OFX settings](TESTED.md#dustbuster-15-for-windows).
 
 Put it on the full-resolution source, before any resize, crop, retime, dissolve
 or optical flow. In Fusion, if you add optical flow after the plugin, turn on
 **Clamp Edges** on TimeStretcher. The scan must show some part of the film
-outside the picture: the frame edge, the frame line or the perforations.
+outside the picture, such as a frame edge, frame line or perforation. If the scan has been cropped inside the picture on every side, use the overscanned source.
 
 ## Controls
 

@@ -61,7 +61,7 @@ does not install Python or FFmpeg.
 **macOS** uses the system's `pkgbuild`:
 
 ```sh
-sh installers/macos/package.sh ofx/build/macos 1.3.0 dist
+sh installers/macos/package.sh ofx/build/macos 1.4.0 dist
 ```
 
 **Windows** uses NSIS 3. Run from a 64-bit Visual Studio developer shell with
@@ -69,13 +69,13 @@ sh installers/macos/package.sh ofx/build/macos 1.3.0 dist
 generator.
 
 ```powershell
-py -3 installers/windows/package.py ofx/build/native 1.3.0 dist
+py -3 installers/windows/package.py ofx/build/native 1.4.0 dist
 ```
 
 **Linux** packages a completed x86-64 build:
 
 ```sh
-sh installers/linux/package.sh ofx/build/native 1.3.0 dist
+sh installers/linux/package.sh ofx/build/native 1.4.0 dist
 ```
 
 The scripts write to the output directory supplied as the last argument. Only
