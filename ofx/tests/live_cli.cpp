@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
       std::vector<fgs::Reading> win;
       for (int j = -6; j <= 6; ++j) win.push_back(i + j >= 0 && i + j < n ? series[size_t(i + j)] : fgs::Reading{});
       const double v = fgs::resolveReading(win, 6, fgs::spikeThreshold(a ? h : w));
-      if (std::isfinite(series[size_t(i)].value) && !std::isfinite(v)) std::fprintf(stderr, "frame %d %s: misread rejected\n", i, a ? "y" : "x");
+      if (std::isfinite(series[size_t(i)].value) && !std::isfinite(v)) std::fprintf(stderr, "frame %d %s: misread rejected (reading %.2f, quality %.2f)\n", i, a ? "y" : "x", series[size_t(i)].value, series[size_t(i)].quality);
       c[size_t(i)] = v;
     }
   }
