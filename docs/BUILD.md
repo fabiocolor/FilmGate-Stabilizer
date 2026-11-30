@@ -42,7 +42,15 @@ It is not notarized.
 
 **Linux:** build for x86-64 against the oldest glibc you intend to support.
 The 1.3.0 installer targets glibc 2.28. A binary built directly on a newer
-distribution can require a later glibc.
+distribution can require a later glibc. Before packaging, check that the binary
+survives being loaded, unloaded and exited, as Resolve's plugin scan does:
+
+```sh
+cc -O1 -o unload_test ofx/tests/unload_test.c -ldl
+./unload_test ofx/build/native/FilmGateStabilizer.ofx.bundle/Contents/Linux-x86-64/FilmGateStabilizer.ofx
+```
+
+It must exit with code 0.
 
 **CUDA kernels:** regenerate the PTX only after changing
 `ofx/src/gatelock_kernels.cu`:

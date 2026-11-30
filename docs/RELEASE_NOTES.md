@@ -8,6 +8,13 @@ The main panel shows the tracking mode, perforation side, direction, search rang
 
 This version also handles linear-light input and the 8-bit and 16-bit image buffers used by DustBuster+. Saved projects can still use their existing tracking files.
 
+In DaVinci Resolve a **Status** line at the top of the controls says what the plugin follows on the clip, or why it leaves the clip unchanged. Resolve does not show plugin messages anywhere else.
+
+Fixed in this version:
+
+- **Linux:** Resolve did not list the plugin. Its plugin scan crashed after unloading FilmGate (1.3.0 had the same fault).
+- **Windows:** a tracking file in a folder whose name has accented letters, such as *Películas*, could not be opened.
+
 [Before and after](EXAMPLES.md) · [Host compatibility](TESTED.md)
 
 ## 1.3.0

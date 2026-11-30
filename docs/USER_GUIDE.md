@@ -55,13 +55,22 @@ Add **FilmGate Stabilizer** (group **FabioColor**) to the clip.
 - In DustBuster+, choose **FabioColor → FilmGate Stabilizer** in the filter menu. If the effect is missing, enable it in the [OFX settings](TESTED.md#dustbuster-15-for-windows).
 
 Put it on the full-resolution source, before any resize, crop, retime, dissolve
-or optical flow. In Fusion, if you add optical flow after the plugin, turn on
+or optical flow. In Resolve, set the timeline resolution to the scan's size where
+you can. On the Edit and Color pages Resolve gives the plugin the clip already
+fitted to the timeline, so a scan with another shape arrives with black bars
+around it, and a smaller timeline means less detail to measure. In Fusion, if you add optical flow after the plugin, turn on
 **Clamp Edges** on TimeStretcher. The scan must show some part of the film
 outside the picture, such as a frame edge, frame line or perforation. If the scan has been cropped inside the picture on every side, use the overscanned source.
 
 ## Controls
 
 The main controls are the only ones most scans need. The **Edges** and **Advanced** groups are closed by default.
+
+**Status** (DaVinci Resolve only). What the plugin is following on this clip, for
+example *Following all 4 edges* or *Following left perforations*, or why it
+leaves the clip as it is, for example *No frame edge found*. It updates after a
+frame is shown. Resolve does not display plugin messages anywhere else, so look
+here first when nothing seems to change.
 
 **Track.** **Frame Edges** (default) follows the edges of the exposed frame.
 **Perforations** follows the sprocket holes. Use it when the picture runs into
@@ -111,7 +120,9 @@ default, 32, keeps the most detail.
 
 Leave it empty. It is for a tracking file written by
 the [command-line analyzer](ANALYZER.md); when one is chosen, it replaces the
-plugin's own measurement.
+plugin's own measurement. Resolve shows this as a text box without a Browse
+button: paste the full path of the file. **Find Tracking Frame → Match by Image** needs at least two
+readable gate edges; for footage with only one, choose **Use Frame Numbers**.
 
 ## When the result is not steady
 
@@ -122,15 +133,26 @@ plugin's own measurement.
 | Small extra movement in a direction that did not weave | Correct: the other direction only |
 | The frame follows something in the picture | Turn off the edge next to it (Edges group), or use Perforations |
 | The framing is not the one you want | Choose another Reference Frame |
+| Nothing changes at all (Resolve) | Read **Status** at the top of the controls |
+| Status names edges, but the picture still weaves (Resolve) | The clip may be fitted into a timeline of another shape, and the plugin is following Resolve's black bars. Match the timeline to the scan, turn off those edges, or use Perforations |
+| A scan that was already steady moves very slightly | Measurement has a floor of about a tenth of a pixel. Lower **Strength**, correct one direction only, or leave such scans without the plugin |
 
 ## Messages
 
+Resolve shows these in **Status**. Nuke and Natron show them on the node.
+
 - **No frame edge found.** Turn on more edges, choose another reference frame,
-  or track the perforations.
+  or track the perforations. The clip passes through unchanged.
 - **No left (right, top, bottom) frame edge found; the other edges are used.**
-  The clip is still corrected with the remaining edges.
+  The clip is still corrected with the remaining edges. In Resolve, Status shows
+  the edges in use, for example *Following right edge*.
 - **No perforations found on the left (right) side.** Choose the other side, or
   track the frame edges.
+- **Tracking file not found.** Check the path. Folder names with accents and
+  spaces work.
+- **Interlaced: deinterlace first.** The host sent separate fields. Deinterlace
+  before the plugin. Resolve sends whole frames, so its interlaced clips work as
+  they are.
 
 ## Speed
 
@@ -140,6 +162,12 @@ strips around the edges or holes, plus the frames next to it for the checks
 described above; measurements are kept, so normal playback reads each frame
 once. The picture is moved on the GPU (Metal on macOS, CUDA on NVIDIA) or on the
 CPU.
+
+Without Metal or an NVIDIA GPU, the shift runs on the CPU. On a 16-core computer
+that takes about 35 ms per frame at 2K and about a third of a second at 4K, so 4K
+does not play in real time. Use Resolve's render cache or proxies while you work,
+or lower **Resampling Lobes**. With proxies the plugin measures the smaller
+picture, so the preview can differ slightly from the full-resolution render.
 
 ## Plugin log
 
