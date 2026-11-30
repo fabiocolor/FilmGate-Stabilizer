@@ -1,5 +1,19 @@
 # Release notes
 
+## 1.4.0 (in preparation)
+
+- **The plugin measures the weave itself.** Add it to a clip and it finds the
+  frame edges, or the perforations, and holds them still. No analyzer run, no
+  setup file and no tracking file.
+- **New controls:** Track (Frame Edges or Perforations), the four edges,
+  Perforation Side, Correct, Reference Frame, Search Range, Strength and Fill
+  Gaps.
+- **Robust to misreads.** Each frame is checked against the frames around it.
+  Two edges that move together are trusted; a weak edge that jumps away is
+  ignored; a clear jump, such as a slip at a splice, is corrected.
+- **The command-line analyzer is optional.** A tracking file from it can still be
+  chosen under Tracking File (Optional), for batch work and special setups.
+
 ## 1.3.0
 
 FilmGate Stabilizer is available for macOS, Windows x64 and Linux x86-64.

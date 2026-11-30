@@ -89,9 +89,19 @@ Analyzer tests:
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
+Tracking tests. These run the plugin's own measurement on synthetic film with
+known weave (frame edges, perforations, a dark passage):
+
+```sh
+c++ -std=c++17 -O2 -Iofx/src ofx/tests/live_test.cpp -o live_test && ./live_test
+```
+
+`ofx/tests/live_cli.cpp` runs the same measurement on any clip piped in from
+`ffmpeg`, and prints the correction of every frame.
+
 Plugin tests. These load the built plugin in a small test host and check the
-corrected pixels against the Python reference renderer. Use a new output folder
-each time.
+corrected pixels against the Python reference renderer, including four cases
+where the plugin measures the weave itself. Use a new output folder each time.
 
 ```sh
 python3 ofx/tests/run_scenarios.py --build ofx/build/macos --out outputs/scenarios

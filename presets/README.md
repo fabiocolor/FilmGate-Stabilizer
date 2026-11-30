@@ -1,12 +1,14 @@
 # Presets
 
+These presets are for the [command-line analyzer](../docs/ANALYZER.md). The plugin itself needs none: it finds the frame edges or perforations by itself.
+
 Starting configurations for common kinds of scan. Each one was made for a
 specific scan, so the pixel coordinates (`gate_box`, mark rectangles, search
 distances) will need adjusting for yours. Open a frame of your scan, read the
 positions in pixels and edit the file.
 
-See [Choosing a setup](../docs/USER_GUIDE.md#choosing-a-setup) for which one to
-start from, and [Settings](../docs/USER_GUIDE.md#settings) for what each line
+See [Choosing a setup](../docs/ANALYZER.md#choosing-a-setup) for which one to
+start from, and [Settings](../docs/ANALYZER.md#settings) for what each line
 does.
 
 | Preset | Made for | Mode |
