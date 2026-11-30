@@ -15,6 +15,8 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <cstdint>
+#include <limits>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -151,6 +153,30 @@ bool projectRectangle(OfxImageEffectHandle e, double rect[4]) {
   return true;
 }
 
+bool isDustBuster() {
+  return hostName == "Dustbuster";
+}
+
+template<class Sample>
+void unpackRow(const char* input, float* output, size_t count) {
+  constexpr float maxValue = float(std::numeric_limits<Sample>::max());
+  for (size_t i = 0; i < count; ++i) {
+    Sample sample;
+    std::memcpy(&sample, input + i * sizeof(sample), sizeof(sample));
+    output[i] = float(sample) / maxValue;
+  }
+}
+
+template<class Sample>
+void packRow(const float* input, char* output, size_t count) {
+  constexpr double maxValue = std::numeric_limits<Sample>::max();
+  for (size_t i = 0; i < count; ++i) {
+    const double value = std::isfinite(input[i]) ? std::clamp(double(input[i]), 0.0, 1.0) : 0.0;
+    const Sample sample = static_cast<Sample>(std::lround(value * maxValue));
+    std::memcpy(output + i * sizeof(sample), &sample, sizeof(sample));
+  }
+}
+
 // ---------------------------------------------------------------- images
 struct Image {
   OfxPropertySetHandle handle = nullptr;
@@ -159,11 +185,14 @@ struct Image {
   int rowBytes = 0, channels = 0;
   bool gpu = false;  // data is a CUDA device pointer (RGBA, rows bottom-up)
   std::vector<float> canvasPixels;
+  std::vector<float> unpackedPixels;
+  char* packedOutput = nullptr;
+  int packedRowBytes = 0, packedSampleBytes = 0;
   Image(OfxImageClipHandle clip, double time, bool output = false) : gpu(renderGpu.cuda || renderGpu.metal) {
     check(fx->clipGetImage(clip, time, nullptr, &handle), "fetch image");
     try {
       require(handle != nullptr, "host returned no image");
-      require(getString(handle, kOfxImageEffectPropPixelDepth) == kOfxBitDepthFloat, "32-bit float images required");
+      const std::string depth = getString(handle, kOfxImageEffectPropPixelDepth);
       const std::string c = getString(handle, kOfxImageEffectPropComponents);
       channels = c == kOfxImageComponentRGBA ? 4 : c == kOfxImageComponentRGB ? 3 : 0;
       require(channels > 0, "RGB or RGBA images required");
@@ -173,9 +202,18 @@ struct Image {
       check(prop->propGetPointer(handle, kOfxImagePropData, 0, &p), "image data");
       data = static_cast<char*>(p);
       require(data && width() > 0 && height() > 0, "empty image");
-      if (std::getenv("FGS_OFX_TRACE_IMAGES") || std::getenv("GATELOCK_OFX_TRACE_IMAGES")) logLine("%s image %.3f raw bounds %d %d %d %d stride %d",output ? "output" : "source",time,bounds[0],bounds[1],bounds[2],bounds[3],rowBytes);
-      require(std::abs(static_cast<long long>(rowBytes)) >= static_cast<long long>(width()) * channels * 4 && rowBytes % 4 == 0,
-              "invalid image stride");
+      if (std::getenv("FGS_OFX_TRACE_IMAGES") || std::getenv("GATELOCK_OFX_TRACE_IMAGES"))
+        logLine("%s image %.3f raw bounds %d %d %d %d stride %d (%s, %s)",
+                output ? "output" : "source", time, bounds[0], bounds[1], bounds[2], bounds[3], rowBytes, depth.c_str(), c.c_str());
+      int sampleBytes = depth == kOfxBitDepthFloat ? sizeof(float) : 0;
+      if (isDustBuster() && !gpu) {
+        if (depth == kOfxBitDepthByte) sampleBytes = sizeof(uint8_t);
+        if (depth == kOfxBitDepthShort) sampleBytes = sizeof(uint16_t);
+      }
+      require(sampleBytes > 0, "unsupported image depth: " + depth);
+      const auto samples = static_cast<long long>(width()) * channels;
+      const auto stride = std::abs(static_cast<long long>(rowBytes));
+      require(stride >= samples * sampleBytes && rowBytes % sampleBytes == 0, "invalid image stride");
       require(!gpu || channels == 4, "GPU images must be RGBA");
       require(!gpu || rowBytes > 0, "GPU images require a positive stride");
       // Resolve Edit/Color leave the image-field string empty for progressive images.
@@ -183,6 +221,25 @@ struct Image {
       char* field = nullptr;
       if (prop->propGetString(handle, kOfxImagePropField, 0, &field) == kOfxStatOK && field)
         require(!*field || !std::strcmp(field, kOfxImageFieldNone), std::string("fielded input images are unsupported: ")+field);
+      if (sampleBytes != sizeof(float)) {
+        require(samples * sizeof(float) <= std::numeric_limits<int>::max(), "image row too wide");
+        const auto rowSamples = static_cast<size_t>(samples);
+        unpackedPixels.resize(rowSamples * height());
+        if (output) {
+          packedOutput = data;
+          packedRowBytes = rowBytes;
+          packedSampleBytes = sampleBytes;
+        } else {
+          for (int y = 0; y < height(); ++y) {
+            const char* input = data + static_cast<long long>(y) * rowBytes;
+            float* target = unpackedPixels.data() + size_t(y) * rowSamples;
+            if (sampleBytes == 1) unpackRow<uint8_t>(input, target, rowSamples);
+            else unpackRow<uint16_t>(input, target, rowSamples);
+          }
+        }
+        data = reinterpret_cast<char*>(unpackedPixels.data());
+        rowBytes = static_cast<int>(samples * sizeof(float));
+      }
       if (renderCanvas.enabled && !gpu && output) {
         // The declared Nuke region includes a guard pixel. Initialize it too.
         for (int y=0; y<height(); ++y) std::fill(row(y),row(y)+size_t(width())*channels,0.f);
@@ -209,6 +266,18 @@ struct Image {
     } catch (...) {
       if (handle) fx->clipReleaseImage(handle);
       throw;
+    }
+  }
+  void storeOutput(const int window[4]) const {
+    if (!packedOutput) return;
+    const auto stride = static_cast<size_t>(width()) * channels;
+    const auto start = size_t(window[0] - bounds[0]) * channels;
+    const auto count = size_t(window[2] - window[0]) * channels;
+    for (int y = window[1] - bounds[1]; y < window[3] - bounds[1]; ++y) {
+      const float* input = unpackedPixels.data() + size_t(y) * stride + start;
+      char* target = packedOutput + static_cast<long long>(y) * packedRowBytes + start * packedSampleBytes;
+      if (packedSampleBytes == 1) packRow<uint8_t>(input, target, count);
+      else packRow<uint16_t>(input, target, count);
     }
   }
   ~Image() {
@@ -747,64 +816,7 @@ void applyShift(const Image& src, const Image& dst, double dx, double dy, int lo
 }
 
 
-OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
-  Instance& in = instance(e);
-  const double time = getDouble(args, kOfxPropTime);
-  require(std::isfinite(time), "non-finite render time");
-  char* field = nullptr;
-  if (prop->propGetString(args, kOfxImageEffectPropFieldToRender, 0, &field) == kOfxStatOK && field)
-    require(!std::strcmp(field, kOfxImageFieldNone) || !std::strcmp(field, kOfxImageFieldBoth), "progressive frames required; deinterlace before FilmGate Stabilizer");
-  if (field && !std::strcmp(field,kOfxImageFieldBoth)) {
-    for (auto clip : {in.source,in.output}) {
-      OfxPropertySetHandle properties=nullptr;
-      check(fx->clipGetPropertySet(clip,&properties),"progressive clip properties");
-      char* order=nullptr;
-      const auto status=prop->propGetString(properties,kOfxImageClipPropFieldOrder,0,&order);
-      require(status==kOfxStatOK && order && !std::strcmp(order,kOfxImageFieldNone),
-              "whole-frame field action requires explicitly progressive clips");
-    }
-  }
-  int matchingMode = 0;
-  check(params->paramGetValueAtTime(in.matching, time, &matchingMode), "matching");
-  require(matchingMode != 1 || std::abs(time-std::round(time)) < 1e-6, "frame-offset mode requires integer frame times");
-  int cudaEnabled = 0, metalEnabled = 0;
-  prop->propGetInt(args, "OfxImageEffectPropMetalEnabled", 0, &metalEnabled);
-  void* stream = nullptr;
-  if (prop->propGetInt(args, kGateLockCudaEnabled, 0, &cudaEnabled) != kOfxStatOK) cudaEnabled = 0;
-  if (cudaEnabled && prop->propGetPointer(args, kGateLockCudaStream, 0, &stream) != kOfxStatOK) stream = nullptr;
-  if (metalEnabled) check(prop->propGetPointer(args, "OfxImageEffectPropMetalCommandQueue", 0, &stream), "Metal command queue");
-  require(!(cudaEnabled && metalEnabled), "ambiguous GPU backend");
-  require(!metalEnabled || (stream && metal::available()), "host passed Metal images but Metal is unavailable");
-  require(!cudaEnabled || cuda::driver().ok, "host passed CUDA images but the NVIDIA driver is unavailable");
-  struct GpuScope {
-    RenderGpu previousGpu;
-    Canvas previousCanvas;
-    GpuScope(bool c, bool m, void* s, OfxImageEffectHandle e, OfxPropertySetHandle args)
-        : previousGpu(renderGpu), previousCanvas(renderCanvas) {
-      Canvas nextCanvas;
-      double rect[4], scale[2]={1,1}, par=1;
-      if (!c && !m && projectRectangle(e,rect)) {
-        prop->propGetDoubleN(args,kOfxImageEffectPropRenderScale,2,scale);
-        prop->propGetDouble(effectProps(e),kOfxImageEffectPropProjectPixelAspectRatio,0,&par);
-        require(par>0 && std::isfinite(par),"invalid project pixel aspect");
-        require(scale[0]>0 && scale[1]>0 && std::isfinite(scale[0]) && std::isfinite(scale[1]),"invalid render scale");
-        nextCanvas.enabled=true;
-        for (int i=0;i<4;++i) nextCanvas.bounds[i]=int(std::lround(rect[i]*scale[i%2]/(i%2 ? 1 : par)));
-      }
-      renderGpu = {c,m,s};
-      renderCanvas = nextCanvas;
-    }
-    ~GpuScope() { renderGpu = previousGpu; renderCanvas = previousCanvas; }
-  } gpuScope(cudaEnabled != 0, metalEnabled != 0, stream, e, args);
-  Image src(in.source, time), dst(in.output, time, true);
-  require(src.width() == dst.width() && src.height() == dst.height() && src.channels == dst.channels, "source and output images differ in size or channels");
-  require(std::equal(src.bounds, src.bounds+4, dst.bounds), "source and output image origins differ");
-  int window[4];
-  if (prop->propGetIntN(args, kOfxImageEffectPropRenderWindow, 4, window) == kOfxStatOK)
-    require(std::equal(window, window+4, dst.bounds) ||
-            (renderCanvas.enabled && window[0]<=dst.bounds[0] && window[1]<=dst.bounds[1] && window[2]>=dst.bounds[2] && window[3]>=dst.bounds[3]),
-            "full-frame render windows required; disable host ROI/tile rendering");
-  if (fx->abort && fx->abort(e)) throw Error(kOfxStatFailed, "render aborted");
+OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, const Image& dst, double time, void* stream) {
   char* pathValue = nullptr;
   check(params->paramGetValueAtTime(in.analysis, time, &pathValue), "analysis path");
   const std::string path = pathValue ? pathValue : "";
@@ -899,6 +911,87 @@ OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
   const Similarity* similarity = f.valid && (f.inverseA != 1 || f.inverseB != 0) ? &map : nullptr;
   applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, similarity, stream, time);
   return kOfxStatOK;
+}
+OfxStatus render(OfxImageEffectHandle e, OfxPropertySetHandle args) {
+  Instance& in = instance(e);
+  const double time = getDouble(args, kOfxPropTime);
+  require(std::isfinite(time), "non-finite render time");
+  char* field = nullptr;
+  if (prop->propGetString(args, kOfxImageEffectPropFieldToRender, 0, &field) == kOfxStatOK && field)
+    require(!std::strcmp(field, kOfxImageFieldNone) || !std::strcmp(field, kOfxImageFieldBoth), "progressive frames required; deinterlace before FilmGate Stabilizer");
+  if (field && !std::strcmp(field,kOfxImageFieldBoth)) {
+    for (auto clip : {in.source,in.output}) {
+      OfxPropertySetHandle properties=nullptr;
+      check(fx->clipGetPropertySet(clip,&properties),"progressive clip properties");
+      char* order=nullptr;
+      const auto status=prop->propGetString(properties,kOfxImageClipPropFieldOrder,0,&order);
+      require(status==kOfxStatOK && order && !std::strcmp(order,kOfxImageFieldNone),
+              "whole-frame field action requires explicitly progressive clips");
+    }
+  }
+  int matchingMode = 0;
+  check(params->paramGetValueAtTime(in.matching, time, &matchingMode), "matching");
+  require(matchingMode != 1 || std::abs(time-std::round(time)) < 1e-6, "frame-offset mode requires integer frame times");
+  int cudaEnabled = 0, metalEnabled = 0;
+  prop->propGetInt(args, "OfxImageEffectPropMetalEnabled", 0, &metalEnabled);
+  void* stream = nullptr;
+  if (prop->propGetInt(args, kGateLockCudaEnabled, 0, &cudaEnabled) != kOfxStatOK) cudaEnabled = 0;
+  if (cudaEnabled && prop->propGetPointer(args, kGateLockCudaStream, 0, &stream) != kOfxStatOK) stream = nullptr;
+  if (metalEnabled) check(prop->propGetPointer(args, "OfxImageEffectPropMetalCommandQueue", 0, &stream), "Metal command queue");
+  require(!(cudaEnabled && metalEnabled), "ambiguous GPU backend");
+  require(!metalEnabled || (stream && metal::available()), "host passed Metal images but Metal is unavailable");
+  require(!cudaEnabled || cuda::driver().ok, "host passed CUDA images but the NVIDIA driver is unavailable");
+  struct GpuScope {
+    RenderGpu previousGpu;
+    Canvas previousCanvas;
+    GpuScope(bool c, bool m, void* s, OfxImageEffectHandle e, OfxPropertySetHandle args)
+        : previousGpu(renderGpu), previousCanvas(renderCanvas) {
+      Canvas nextCanvas;
+      double rect[4], scale[2]={1,1}, par=1;
+      if (!c && !m && projectRectangle(e,rect)) {
+        prop->propGetDoubleN(args,kOfxImageEffectPropRenderScale,2,scale);
+        prop->propGetDouble(effectProps(e),kOfxImageEffectPropProjectPixelAspectRatio,0,&par);
+        require(par>0 && std::isfinite(par),"invalid project pixel aspect");
+        require(scale[0]>0 && scale[1]>0 && std::isfinite(scale[0]) && std::isfinite(scale[1]),"invalid render scale");
+        nextCanvas.enabled=true;
+        for (int i=0;i<4;++i) nextCanvas.bounds[i]=int(std::lround(rect[i]*scale[i%2]/(i%2 ? 1 : par)));
+      }
+      renderGpu = {c,m,s};
+      renderCanvas = nextCanvas;
+    }
+    ~GpuScope() { renderGpu = previousGpu; renderCanvas = previousCanvas; }
+  } gpuScope(cudaEnabled != 0, metalEnabled != 0, stream, e, args);
+  Image src(in.source, time), dst(in.output, time, true);
+  require(src.width() == dst.width() && src.height() == dst.height() && src.channels == dst.channels, "source and output images differ in size or channels");
+  require(std::equal(src.bounds, src.bounds+4, dst.bounds), "source and output image origins differ");
+  int window[4];
+  if (prop->propGetIntN(args, kOfxImageEffectPropRenderWindow, 4, window) == kOfxStatOK) {
+    if (std::getenv("FGS_OFX_TRACE_IMAGES"))
+      logLine("render window %.3f: %d %d %d %d", time, window[0], window[1], window[2], window[3]);
+    if (dst.packedOutput) {
+      // DustBuster+ 15 reports the last pixel, rather than the exclusive end,
+      // for the full-frame window. The image bounds remain exclusive.
+      if (window[0] == dst.bounds[0] && window[1] == dst.bounds[1] &&
+          window[2] == dst.bounds[2] - 1 && window[3] == dst.bounds[3] - 1) {
+        window[2] = dst.bounds[2];
+        window[3] = dst.bounds[3];
+      }
+      // Measure and shift the complete source, then write only the requested pixels.
+      window[0] = std::max(window[0], dst.bounds[0]);
+      window[1] = std::max(window[1], dst.bounds[1]);
+      window[2] = std::min(window[2], dst.bounds[2]);
+      window[3] = std::min(window[3], dst.bounds[3]);
+      require(window[0] < window[2] && window[1] < window[3], "empty render window");
+    } else {
+      require(std::equal(window, window+4, dst.bounds) ||
+              (renderCanvas.enabled && window[0]<=dst.bounds[0] && window[1]<=dst.bounds[1] && window[2]>=dst.bounds[2] && window[3]>=dst.bounds[3]),
+              "full-frame render windows required; disable host ROI/tile rendering");
+    }
+  } else std::copy(dst.bounds, dst.bounds + 4, window);
+  if (fx->abort && fx->abort(e)) throw Error(kOfxStatFailed, "render aborted");
+  const auto status = renderPixels(e, in, src, dst, time, stream);
+  if (status == kOfxStatOK) dst.storeOutput(window);
+  return status;
 }
 
 void defineParams(OfxImageEffectHandle e) {
@@ -1057,6 +1150,10 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       setString(p, kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
       setString(p, kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral, 1);
       setString(p, kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 0);
+      if (isDustBuster()) {
+        setString(p, kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 1);
+        setString(p, kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthShort, 2);
+      }
       // Fully safe: per-instance state is locked and each render uses its own buffers, so hosts may
       // overlap frames (Resolve then decodes and encodes while another frame is shifted).
       setString(p, kOfxImageEffectPluginRenderThreadSafety, kOfxImageEffectRenderFullySafe);
@@ -1064,7 +1161,7 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       setInt(p, kOfxImageEffectPropSupportsTiles, 0);
       setInt(p, kOfxImageEffectPropSupportsMultiResolution, isNuke() ? 1 : 0);
       setInt(p, kOfxImageEffectPropTemporalClipAccess, 1);
-      if (cuda::driver().ok) {  // Resolve: take CUDA device images, without copying frames to the CPU
+      if (!isDustBuster() && cuda::driver().ok) {  // Resolve: take CUDA device images, without copying frames to the CPU
         prop->propSetString(p, kGateLockCudaRenderSupported, 0, "true");
         prop->propSetString(p, kGateLockCudaStreamSupported, 0, "true");
       }
