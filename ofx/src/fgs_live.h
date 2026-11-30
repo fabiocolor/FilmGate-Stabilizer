@@ -426,6 +426,7 @@ std::array<double, 2> measureStrip(const G& g, const Strip& s, int radius, doubl
 // shows how noisy the measurement is.
 struct Reading {
   double value = kNaN, a = kNaN, b = kNaN;
+  bool disagree = false;  // two estimates that do not agree: value is NaN, a and b are kept
 };
 
 template <class G>
@@ -452,9 +453,10 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
     const int s0 = axis * 2, s1 = s0 + 1;
     const AxisResult res = solveAxis(m.edge[s0], m.edge[s1], ref.edge[s0], ref.edge[s1], radius, axis ? g.height : g.width);
     r[size_t(axis)].value = res.shift;
-    if (res.used == 2) {
+    if (res.used == 2 || res.disagree) {
       r[size_t(axis)].a = -(m.edge[s0].position - ref.edge[s0].position);
       r[size_t(axis)].b = -(m.edge[s1].position - ref.edge[s1].position);
+      r[size_t(axis)].disagree = res.disagree;
     }
   }
   return r;
@@ -484,20 +486,45 @@ inline bool axisWorthCorrecting(const std::vector<Reading>& series, int width, d
   return mv >= std::max(0.0005 * width, 2.0 * nz);
 }
 
-// A misread: the frame's value lies far from the two frames on each side while at least three
-// of those four agree with each other. A slip at a splice is a step that persists, so it passes.
-inline bool isSpike(double value, const double neighbours[4], double threshold) {
-  if (!std::isfinite(value)) return false;
-  std::vector<double> v;
-  for (int k = 0; k < 4; ++k) if (std::isfinite(neighbours[k])) v.push_back(neighbours[k]);
-  if (v.size() < 3) return false;
-  const double mid = median(v);
-  if (std::abs(value - mid) <= threshold) return false;
-  int close = 0;
-  for (double x : v) close += std::abs(x - mid) <= threshold / 2;
-  return close >= 3;
-}
 inline double spikeThreshold(int dim) { return std::max(3.0, 0.006 * dim); }
+
+// Decides one axis of the centre frame of a window of readings (frames t-K..t+K) using the
+// frames around it.
+// - Two opposite edges that moved together: the film moved. Kept as measured.
+// - Two edges that disagree: the one that agrees with the frames around is kept, if it does.
+// - One edge only, far from the frames around while most of them agree: a misread, dropped.
+//   A slip at a splice is a step that persists, so it is not dropped.
+inline double resolveReading(const std::vector<Reading>& win, int centre, double threshold) {
+  const Reading& r = win[size_t(centre)];
+  std::vector<double> around;
+  for (int j = 0; j < int(win.size()); ++j)
+    if (j != centre && std::isfinite(win[size_t(j)].value)) around.push_back(win[size_t(j)].value);
+  const bool context = around.size() >= 3;
+  const double mid = context ? median(around) : kNaN;
+  // On strongly weaving film the frames around differ a lot from each other; a reading is only
+  // a misread if it is far off compared with that.
+  std::vector<double> steps;
+  for (int j = 1; j < int(win.size()); ++j)
+    if (j != centre && j - 1 != centre && std::isfinite(win[size_t(j)].value) && std::isfinite(win[size_t(j - 1)].value))
+      steps.push_back(std::abs(win[size_t(j)].value - win[size_t(j - 1)].value));
+  if (!steps.empty()) threshold = std::max(threshold, 4.0 * median(steps) + 2.0);
+  if (r.disagree) {
+    if (!context || !std::isfinite(r.a) || !std::isfinite(r.b)) return kNaN;
+    const double pick = std::abs(r.a - mid) <= std::abs(r.b - mid) ? r.a : r.b;
+    return std::abs(pick - mid) <= threshold ? pick : kNaN;
+  }
+  if (!std::isfinite(r.value)) return kNaN;
+  if (std::isfinite(r.a) && std::isfinite(r.b)) return r.value;
+  // Judge only with frames on both sides: at the start or end of a clip, or next to a gap,
+  // fast weave on one side alone would make a correct reading look wrong.
+  bool before = false, after = false;
+  for (int j = 0; j < int(win.size()); ++j)
+    if (std::isfinite(win[size_t(j)].value)) { before |= j < centre; after |= j > centre; }
+  if (!context || !before || !after || std::abs(r.value - mid) <= threshold) return r.value;
+  int close = 0;
+  for (double v : around) close += std::abs(v - mid) <= threshold / 2;
+  return close * 10 >= int(around.size()) * 6 ? kNaN : r.value;
+}
 
 // Fills NaN entries by linear interpolation between the nearest finite neighbours, holding
 // at the ends. `values[centre]` is the frame being rendered.
