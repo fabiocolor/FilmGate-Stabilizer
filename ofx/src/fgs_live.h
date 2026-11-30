@@ -39,6 +39,7 @@ inline bool vertical(int side) { return side < 2; }  // a left or right edge is 
 // A measured edge: position across the edge, and the strength of the transition.
 struct Edge {
   double position = kNaN, strength = 0;
+  double fit = 0;  // share of the clear sections that lie on the fitted line
   bool ok() const { return std::isfinite(position); }
 };
 
@@ -154,6 +155,7 @@ Edge findEdge(const G& g, int side, double center, int radius, bool bright, int 
   if (std::abs(a1) > 0.05) return e;  // steeper than about 3 degrees: not a frame edge
   const double typical = median(keptStr);
   e.position = a0;
+  e.fit = double(agree) / double(kept.size());
   e.strength = typical;
   return e;
 }
@@ -427,6 +429,7 @@ std::array<double, 2> measureStrip(const G& g, const Strip& s, int radius, doubl
 struct Reading {
   double value = kNaN, a = kNaN, b = kNaN;
   bool disagree = false;  // two estimates that do not agree: value is NaN, a and b are kept
+  double quality = 0;     // one-edge readings: how clearly the edge matches the reference one (0-1)
 };
 
 template <class G>
@@ -453,6 +456,10 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
     const int s0 = axis * 2, s1 = s0 + 1;
     const AxisResult res = solveAxis(m.edge[s0], m.edge[s1], ref.edge[s0], ref.edge[s1], radius, axis ? g.height : g.width);
     r[size_t(axis)].value = res.shift;
+    if (res.used == 1) {
+      const int s = m.edge[s0].ok() && std::isfinite(r[size_t(axis)].value) && std::abs(-(m.edge[s0].position - ref.edge[s0].position) - res.shift) < 1e-9 ? s0 : s1;
+      r[size_t(axis)].quality = ref.edge[s].strength > 0 ? std::min(1.0, m.edge[s].strength / ref.edge[s].strength) * m.edge[s].fit : 0;
+    }
     if (res.used == 2 || res.disagree) {
       r[size_t(axis)].a = -(m.edge[s0].position - ref.edge[s0].position);
       r[size_t(axis)].b = -(m.edge[s1].position - ref.edge[s1].position);
@@ -492,8 +499,8 @@ inline double spikeThreshold(int dim) { return std::max(3.0, 0.006 * dim); }
 // frames around it.
 // - Two opposite edges that moved together: the film moved. Kept as measured.
 // - Two edges that disagree: the one that agrees with the frames around is kept, if it does.
-// - One edge only, far from the frames around while most of them agree: a misread, dropped.
-//   A slip at a splice is a step that persists, so it is not dropped.
+// - One edge only, far from the frames around while most of them agree, and not as clear as
+//   on the reference frame: a misread, dropped. A real slip keeps a clear edge, so it stays.
 inline double resolveReading(const std::vector<Reading>& win, int centre, double threshold) {
   const Reading& r = win[size_t(centre)];
   std::vector<double> around;
@@ -521,6 +528,9 @@ inline double resolveReading(const std::vector<Reading>& win, int centre, double
   for (int j = 0; j < int(win.size()); ++j)
     if (std::isfinite(win[size_t(j)].value)) { before |= j < centre; after |= j > centre; }
   if (!context || !before || !after || std::abs(r.value - mid) <= threshold) return r.value;
+  // A clear, straight edge as strong as on the reference frame is the film edge itself: the
+  // film really jumped (a short slip at a splice). A picture detail is weaker or ragged.
+  if (r.quality >= 0.7) return r.value;
   int close = 0;
   for (double v : around) close += std::abs(v - mid) <= threshold / 2;
   return close * 10 >= int(around.size()) * 6 ? kNaN : r.value;
