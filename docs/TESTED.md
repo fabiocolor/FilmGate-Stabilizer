@@ -7,15 +7,15 @@ The macOS, Windows x64 and Linux x86-64 installers were checked on a clean insta
 | System | Host | What worked |
 |---|---|---|
 | macOS, Apple Silicon | DaVinci Resolve Studio 21.1.1 | Fusion rendered all five [film examples](EXAMPLES.md). The Edit page ran the steam-whistle and Ellis Island clips. The 36-frame Ellis Island export was checked against the original. FilmGate used Metal. |
-| macOS, Apple Silicon | Nuke Indie 17.1v2 and Natron 2.5.0 | Both rendered all five examples. Natron ran under Rosetta. |
+| macOS, Apple Silicon | Nuke Indie 17.1v2 and Natron 2.5.0 | Both rendered all five examples; Nuke Indie also rendered the 24-frame night shot with Metal on the final 1.4.0 universal build. Natron ran under Rosetta. |
 | Windows 11 x64 | DaVinci Resolve Studio 21.1.2 | Edit steadied the steam-whistle clip with the defaults. Color steadied the night shot with **Track → Perforations**. Fusion rendered the Ellis Island shot with **Search Range** at 5%. A project saved in 1.3 with a tracking file gave identical pixels when reopened in 1.4. In a hands-on session on an NVIDIA card with 6 GB, the plugin was added from the Effects library on the Edit, Color and Fusion pages to an 8-bit H.264 file, a picture-only crop and a 1080i ProRes clip. Playback, reverse playback, copying and pasting the node, undo and redo, saving and reopening the project and a Quick Export all worked, and Status showed what was followed on each page. |
 | Windows x64 | DustBuster+ 15 | Rendered an 8-bit MP4 and two 10-bit DPX sequences using frame edges and perforations. |
 | Linux x86-64 | DaVinci Resolve Studio 21.2 | Loaded cleanly in Resolve’s plugin scan and appeared under **Open FX → Filters → FabioColor**. On the Edit page, **Status** reported the tracked frame edges and updated to left perforations when **Track** changed. Exported the 24-frame night shot at 2368 × 1712. |
 | Linux x86-64 | Natron 2.5.0 | Rendered the steam-whistle and night shots at their scan dimensions. In the Write node, choose **Format Type → Input Format** to keep the full scan. |
 
-On the same 24-frame night excerpt, the right picture edge moved 4.77 pixels between frames before stabilization, 0.63 pixels in Windows Resolve, Linux Resolve and DustBuster+, and 0.55 in Linux Natron. These figures are the 95th percentile across 23 frame transitions.
+On the same 24-frame night excerpt, the right picture edge moved 4.77 pixels between frames before stabilization, 0.62 pixels in macOS Nuke Indie, 0.63 pixels in Windows Resolve, Linux Resolve and DustBuster+, and 0.55 in Linux Natron. These figures are the 95th percentile across 23 frame transitions.
 
-Resolve’s macOS Color page, rebuilding the macOS package with the Status line, and Intel Mac hardware still need a native 1.4 check. On Linux, Natron 2.5’s command-line renderer crashed on exit after writing the complete sequences. A render with FilmGate absent also crashed on exit.
+Resolve’s macOS Color page and Intel Mac hardware still need a native 1.4 check (the universal macOS binary’s `x86_64` slice passed the OFX contract and Resolve Status checks under Rosetta). On Linux, Natron 2.5’s command-line renderer crashed on exit after writing the complete sequences. A render with FilmGate absent also crashed on exit.
 
 ### DustBuster+ 15 for Windows
 
