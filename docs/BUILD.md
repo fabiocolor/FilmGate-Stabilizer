@@ -42,7 +42,15 @@ It is not notarized.
 
 **Linux:** build for x86-64 against the oldest glibc you intend to support.
 The 1.3.0 installer targets glibc 2.28. A binary built directly on a newer
-distribution can require a later glibc.
+distribution can require a later glibc. Before packaging, check that the binary
+survives being loaded, unloaded and exited, as Resolve's plugin scan does:
+
+```sh
+cc -O1 -o unload_test ofx/tests/unload_test.c -ldl
+./unload_test ofx/build/native/FilmGateStabilizer.ofx.bundle/Contents/Linux-x86-64/FilmGateStabilizer.ofx
+```
+
+It must exit with code 0.
 
 **CUDA kernels:** regenerate the PTX only after changing
 `ofx/src/gatelock_kernels.cu`:
@@ -61,7 +69,7 @@ does not install Python or FFmpeg.
 **macOS** uses the system's `pkgbuild`:
 
 ```sh
-sh installers/macos/package.sh ofx/build/macos 1.3.0 dist
+sh installers/macos/package.sh ofx/build/macos 1.4.0 dist
 ```
 
 **Windows** uses NSIS 3. Run from a 64-bit Visual Studio developer shell with
@@ -69,13 +77,13 @@ sh installers/macos/package.sh ofx/build/macos 1.3.0 dist
 generator.
 
 ```powershell
-py -3 installers/windows/package.py ofx/build/native 1.3.0 dist
+py -3 installers/windows/package.py ofx/build/native 1.4.0 dist
 ```
 
 **Linux** packages a completed x86-64 build:
 
 ```sh
-sh installers/linux/package.sh ofx/build/native 1.3.0 dist
+sh installers/linux/package.sh ofx/build/native 1.4.0 dist
 ```
 
 The scripts write to the output directory supplied as the last argument. Only
@@ -89,9 +97,19 @@ Analyzer tests:
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
+Tracking tests. These run the plugin's own measurement on synthetic film with
+known weave (frame edges, perforations, a dark passage):
+
+```sh
+c++ -std=c++17 -O2 -Iofx/src ofx/tests/live_test.cpp -o live_test && ./live_test
+```
+
+`ofx/tests/live_cli.cpp` runs the same measurement on any clip piped in from
+`ffmpeg`, and prints the correction of every frame.
+
 Plugin tests. These load the built plugin in a small test host and check the
-corrected pixels against the Python reference renderer. Use a new output folder
-each time.
+corrected pixels against the Python reference renderer, including four cases
+where the plugin measures the weave itself. Use a new output folder each time.
 
 ```sh
 python3 ofx/tests/run_scenarios.py --build ofx/build/macos --out outputs/scenarios

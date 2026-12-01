@@ -91,6 +91,15 @@ def generate(root, large=False):
     case('baseline_rgb')
     rgba = np.concatenate([source, np.ones((*source.shape[:3], 1), np.float32)], -1)
     case('opaque_rgba', rgba, shifted(rgba, -moves))
+    for name, depth, codes, sign in [('byte', 'OfxBitDepthByte', 255, 1),
+                                      ('short', 'OfxBitDepthShort', 65535, -1)]:
+        quantized = np.round(rgba * codes) / codes
+        want = np.round(np.clip(shifted(quantized, -moves), 0, 1) * codes) / codes
+        name = 'dustbuster_' + name
+        case(name, quantized, want, depth=depth, mode=1, sign=sign, pad=7)
+        (root/name/'dustbuster').touch()
+        window = 'packed_window' if sign < 0 else 'inclusive_window'
+        (root/name/window).touch()
     case('transparent_border',rgba,shifted(rgba,-moves,opaque_border=False))
     (root/'transparent_border'/'transparent_border').touch()
     # An isolated transparent pixel between the old 7-pixel opacity samples.
@@ -122,7 +131,7 @@ def generate(root, large=False):
     hdr = source*8-1.2
     case('signed_hdr', hdr, shifted(hdr, -moves), mode=1)
     case('missing_path', want=source, text=None, warning=1)
-    case('empty_path', want=source, empty=True, warning=1)
+    # An empty tracking file now means live tracking; see the live_* cases.
     case('crlf_sidecar', text=analysis.replace('\n', '\r\n'))
     case('legacy_gatelock_sidecar', text=sidecar(source, moves, gate, header='gatelock-ofx 2'))
     malformed = {'wrong_magic': analysis.replace('film-gate-stabilizer-ofx 2', 'film-gate-stabilizer-ofx 9'),
@@ -204,6 +213,14 @@ def main():
     out, build = args.out.resolve(), args.build.resolve()
     out.mkdir(parents=True, exist_ok=True)
     records = json.loads((out/'manifest.json').read_text()) if args.existing else generate(out, args.large)
+    if not args.existing:
+        # Live tracking: the plugin measures the weave itself (no analysis file).
+        for mode in ('edges', 'perforations'):
+            for channels in ('rgb', 'rgba'):
+                name = f'live_{mode}_{channels}'
+                if not (out/name).exists():
+                    subprocess.run([sys.executable, str(Path(__file__).with_name('make_live_case.py')), str(out/name), mode, channels], check=True, capture_output=True)
+                records.append({'case': name})
     if args.generate_only:
         print(f'Generated {len(records)} cases in {out}'); return
     arch = 'Win64' if sys.platform == 'win32' else 'MacOS' if sys.platform == 'darwin' else 'Linux-x86-64'
