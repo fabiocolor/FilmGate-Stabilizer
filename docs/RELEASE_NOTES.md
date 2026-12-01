@@ -1,6 +1,6 @@
 # Release notes
 
-## 1.4.0 (in preparation)
+## 1.4.0
 
 Add FilmGate to an overscanned clip and play it. The plugin now measures the weave from the frame edges. For a dark shot with visible sprocket holes, switch **Track** to **Perforations**. Increase **Search Range** for large jumps.
 
