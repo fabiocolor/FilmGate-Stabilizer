@@ -1,6 +1,6 @@
 # Host compatibility
 
-## Version 1.4.0 (in preparation)
+## Version 1.4.0
 
 The macOS, Windows x64 and Linux x86-64 installers were checked on a clean installation and as an upgrade from 1.3.
 
