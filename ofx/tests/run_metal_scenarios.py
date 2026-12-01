@@ -41,7 +41,7 @@ def main():
         lines = (source/'case.txt').read_text().splitlines()
         values = lines[0].split()
         w, h, channels, frames, sign = map(int, values[:5])
-        if sign < 0:
+        if sign < 0 or (len(lines) > 1 and 'OfxBitDepthFloat' not in lines[1]):
             continue
         target = out/name
         shutil.copytree(source, target)
