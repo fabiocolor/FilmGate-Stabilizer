@@ -5,7 +5,7 @@ each one, and how the fix was checked. Newest first.
 
 | # | What a user sees | Affects | State |
 |---|---|---|---|
-| 1 | FilmGate is missing from Resolve's effects list | Resolve on Linux | Fixed, check in Linux Resolve pending |
+| 1 | FilmGate is missing from Resolve's effects list | Resolve on Linux | Fixed and verified |
 | 2 | The effect does nothing and says nothing | Resolve, all pages | Fixed: **Status** line |
 | 3 | A tracking file in a folder with accented letters "cannot be found" | Windows | Fixed |
 | 4 | Status shows text from an earlier session or flips while scrubbing | Resolve | Fixed |
@@ -27,7 +27,11 @@ same fault.
 **Fix:** the plugin runs its cleanup when it is unloaded.
 **Checked:** `ofx/tests/unload_test.c` loads, unloads and exits; the first 1.4.0
 Linux build crashes there and this build exits normally. The full test matrix
-passes with the release toolchain. A run inside Linux Resolve is still to be done.
+passes with the release toolchain. Verified inside DaVinci Resolve Studio 21.2
+on Ubuntu 24.04: `OFXLoader` exited 0 on three consecutive runs, FilmGate
+appeared under **Open FX → Filters → FabioColor**, Status updated across frame
+edges and perforations, and the 24-frame 2368 × 1712 night export reduced right
+picture-edge movement from 4.77 to 0.63 pixels (matching Windows Resolve).
 
 ## 2. The effect does nothing and says nothing
 

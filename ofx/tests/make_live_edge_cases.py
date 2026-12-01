@@ -138,7 +138,7 @@ def main():
     rec.append(write(out, 'live_half_alpha', rgba, e, note='alpha 0.5 everywhere'))
     # Bottom-up and padded buffers.
     rec.append(write(out, 'live_negative_stride', src, exp, sign=-1, pad=9, note='negative row bytes with padding'))
-    (out / 'live_manifest.json').write_text(json.dumps(rec, indent=2) + '\n')
+    (out / 'manifest.json').write_text(json.dumps(rec, indent=2) + '\n')
     print(f'wrote {len(rec)} live edge cases to {out}')
 
 

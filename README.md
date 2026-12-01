@@ -68,6 +68,7 @@ Most scans need nothing more. If something looks wrong:
 - **One direction does not weave:** set **Correct** to the other direction only.
 - **One edge is not a real frame edge** (for example a door frame close to the border): turn that edge off in the **Edges** group.
 - **You want another frame's framing:** set **Reference Frame** to that frame.
+- **Nothing seems to change in Resolve:** check the **Status** line at the top of the controls.
 
 ## Plugin controls
 
