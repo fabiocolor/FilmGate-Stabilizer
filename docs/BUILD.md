@@ -126,7 +126,21 @@ python3 ofx/tests/run_metal_scenarios.py --build ofx/build/macos --cases outputs
 `ofx/tests/replay_cases.py --help` replays saved cases on another machine, and
 its `--cuda` option runs the CUDA cases.
 
+Headless command-line tests. `cli_parity.py` renders real film-scan sequences
+through `fgs_cli` and through the built plugin (loaded by `fgs_parity_host`) and
+requires byte-identical files; `cli_contract.py` checks refusals, exit codes and
+exports. Both use the standard library only; the fixtures need FFmpeg:
+
+```sh
+sh ofx/tests/make_cli_fixtures.sh outputs/cli_fixtures
+python3 ofx/tests/cli_parity.py --build ofx/build/native --fixtures outputs/cli_fixtures --work outputs/cli_parity --report outputs/cli_parity/results.json
+python3 ofx/tests/cli_contract.py --cli ofx/build/native/fgs_cli --sequence outputs/cli_fixtures/night/dpx10 --work outputs/cli_contract
+```
+
 ## Rendering without a host
+
+`fgs_cli` ([CLI.md](CLI.md)) runs the plugin's live tracking and shift on DPX
+and EXR frames without a host.
 
 `render.py` applies an analysis with the same windowed-sinc filter as the
 plugin and writes EXR or 16-bit TIFF files. It is useful for checking results

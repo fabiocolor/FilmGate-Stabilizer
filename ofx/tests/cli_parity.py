@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Parity check: fgs_cli against the FilmGate Stabilizer plugin binary.
+
+For each case, fgs_cli renders the target frames; then fgs_parity_host renders the same frames
+through the built plugin (FilmGateStabilizer.ofx) with the same settings and the same frame files,
+and writes them with the same encoder. The two output folders must match byte for byte, and the
+corrections fgs_cli reports must match the plugin's own log line for every frame.
+
+    python3 ofx/tests/cli_parity.py --build BUILD_DIR --fixtures FIXTURE_DIR --work WORK_DIR [--plugin PATH]
+                                    [--report results.json] [--case NAME ...]
+
+BUILD_DIR holds fgs_cli, fgs_parity_host and FilmGateStabilizer.ofx.bundle (or pass --plugin).
+FIXTURE_DIR holds the sequences named in CASES (made by make_cli_fixtures.sh from the film
+examples). Standard library only. Exit status 0 when every case matches.
+"""
+import argparse
+import filecmp
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# name, input (relative to the fixtures), fgs_cli arguments
+CASES = [
+    ("night-edges-dpx10", "night/dpx10", ["--frames", "86410-86440"]),
+    ("night-perfs-dpx10-all", "night/dpx10", ["--track", "perforations"]),
+    ("muralla-perfs-dpx10", "muralla/dpx10", ["--track", "perforations", "--search", "5", "--fill-gaps", "6",
+                                              "--reference", "86430", "--frames", "86420-86450"]),
+    ("muralla-edges-dpx10", "muralla/dpx10", ["--frames", "86400-86430"]),
+    ("rightedge-edges-options", "rightedge/dpx10", ["--axes", "horizontal", "--strength", "0.75", "--lobes", "16",
+                                                    "--edge-bottom", "off", "--frames", "86450-86480"]),
+    ("rightedge-perfs-right-missing", "rightedge/dpx10", ["--track", "perforations", "--perf-side", "right",
+                                                          "--frames", "86400-86405"]),
+    ("night-edges-exr-half-zip", "night/exr_half", []),
+    ("night-perfs-exr-float-none", "night/exr_float", ["--track", "perforations"]),
+    ("muralla-edges-dpx16-transparent-border", "muralla/dpx16", ["--opaque-border", "off", "--search", "4"]),
+    ("muralla-perfs-dpx10-to-exr-float", "muralla/dpx10", ["--track", "perforations", "--format", "exr",
+                                                           "--exr-pixel-type", "float", "--frames", "86440-86460"]),
+    ("rightedge-exr-half-to-dpx10", "rightedge/exr_half", ["--format", "dpx", "--frames", "86400-86420"]),
+    ("night-single-frame-with-context", "night/dpx10/night.0086420.dpx", ["--track", "perforations"]),
+    ("night-clip-range-start", "night/dpx10", ["--clip-range", "86430-86470", "--frames", "86430-86440", "--fill-gaps", "0"]),
+    ("night-vertical-only-ref-outside", "night/dpx10", ["--axes", "vertical", "--reference", "0", "--frames", "86500-86519"]),
+    # Tracking file written by fgs_cli itself, applied with Use Frame Numbers (filled in below).
+    ("night-tracking-file-frame-numbers", "night/dpx10", ["--analysis", "{export}", "--matching", "frame_numbers",
+                                                          "--frames", "86400-86430"]),
+]
+
+CHOICES = {
+    "track": {"frame_edges": 0, "perforations": 1},
+    "perf_side": {"left": 0, "right": 1},
+    "axes": {"both": 0, "horizontal": 1, "vertical": 2},
+    "matching": {"image": 0, "frame_numbers": 1},
+}
+DOUBLES = {"search", "strength"}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def sequence_files(pattern, first, last):
+    """Frame files of `pattern` (dir/name.%07d.ext) between first and last."""
+    directory, name = os.path.split(pattern)
+    m = re.fullmatch(r"(.*)%0(\d+)d(.*)", name)
+    if not m:
+        return {}
+    prefix, pad, suffix = m.group(1), int(m.group(2)), m.group(3)
+    rx = re.compile(re.escape(prefix) + r"(\d+)" + re.escape(suffix) + r"\Z")
+    out = {}
+    for entry in os.listdir(directory):
+        mm = rx.match(entry)
+        if mm and (len(mm.group(1)) == pad or (len(mm.group(1)) > pad and mm.group(1)[0] != "0")):
+            n = int(mm.group(1))
+            if first <= n <= last:
+                out[n] = os.path.join(directory, entry)
+    return out
+
+
+def manifest(summary, out_dir):
+    p = summary["params"]
+    lines = []
+    for name, value in p.items():
+        if name in CHOICES:
+            lines.append(f"param {name} int {CHOICES[name][value]}")
+        elif isinstance(value, bool):
+            lines.append(f"param {name} int {int(value)}")
+        elif name == "analysis":
+            lines.append("param analysis string " + (value or ""))
+        elif name in DOUBLES:
+            lines.append(f"param {name} double {value!r}")
+        else:
+            lines.append(f"param {name} int {int(value)}")
+    clip = summary["clip"]
+    lines.append(f"range {clip['first']} {clip['last']}")
+    for n, path in sorted(sequence_files(summary["input"]["pattern"], clip["first"], clip["last"]).items()):
+        lines.append(f"frame {n} {path}")
+    for f in summary["frames"]:
+        lines.append(f"target {f['frame']}")
+    out = summary["output"]
+    exr_type = 2 if out.get("pixel_type") == "float" else 1
+    compression = {"none": 0, "zips": 2, "zip": 3}.get(out.get("compression", "zip"), 3)
+    bits = int(out.get("bit_depth", "10-bit").split("-")[0]) if out["format"] == "dpx" else 10
+    lines.append(f"output {out_dir} {out['format']} {exr_type} {compression} {bits}")
+    return "\n".join(lines) + "\n"
+
+
+def plugin_corrections(log_path):
+    out = {}
+    rx = re.compile(r"live: frame (-?\d+) correction ([+-]\d+\.\d+) ([+-]\d+\.\d+) px")
+    if os.path.exists(log_path):
+        for line in open(log_path, encoding="utf-8", errors="replace"):
+            m = rx.search(line)
+            if m:
+                out[int(m.group(1))] = (m.group(2), m.group(3))
+    return out
+
+
+def run_case(name, rel_input, args, build, plugin, fixtures, work):
+    cli = build / "fgs_cli"
+    host = build / "fgs_parity_host"
+    case_dir = work / name
+    cli_out, plugin_out = case_dir / "cli", case_dir / "plugin"
+    for d in (cli_out, plugin_out):
+        if d.exists():
+            for f in d.iterdir():
+                f.unlink()
+    case_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = case_dir / "cli_summary.json"
+    cmd = [str(cli), str(fixtures / rel_input), "-o", str(cli_out), "--json", str(summary_path), "--quiet", "--compact"] + args
+    started = time.time()
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    cli_seconds = time.time() - started
+    if r.returncode != 0:
+        return {"case": name, "ok": False, "reason": f"fgs_cli exit {r.returncode}: {r.stderr.strip()[-400:]}"}
+    summary = json.loads(summary_path.read_text())
+    manifest_path = case_dir / "manifest.txt"
+    manifest_path.write_text(manifest(summary, plugin_out))
+    log_path = case_dir / "plugin.log"
+    if log_path.exists():
+        log_path.unlink()
+    env = dict(os.environ, FGS_OFX_LOG=str(log_path))
+    started = time.time()
+    h = subprocess.run([str(host), str(plugin), str(manifest_path)], capture_output=True, text=True, env=env)
+    host_seconds = time.time() - started
+    if h.returncode != 0:
+        return {"case": name, "ok": False, "reason": f"parity host exit {h.returncode}: {(h.stderr or h.stdout).strip()[-400:]}"}
+    files = sorted(p.name for p in cli_out.iterdir())
+    plugin_files = sorted(p.name for p in plugin_out.iterdir())
+    identical, different = 0, []
+    for f in files:
+        if f in plugin_files and filecmp.cmp(cli_out / f, plugin_out / f, shallow=False):
+            identical += 1
+        else:
+            different.append(f)
+    missing = sorted(set(plugin_files) ^ set(files))
+    logged = plugin_corrections(log_path)
+    correction_mismatch = []
+    live = summary["derived"]["mode"] == "live" and summary.get("tracking", {}).get("usable", False)
+    for f in summary["frames"]:
+        if not live:
+            continue
+        want = logged.get(f["frame"])
+        got = ("%+.3f" % f["dx"], "%+.3f" % f["dy"])
+        # The plugin logs to 3 decimals; compare as numbers so -0.000 equals +0.000.
+        if want is None or tuple(float(v) for v in want) != tuple(float(v) for v in got):
+            correction_mismatch.append({"frame": f["frame"], "cli": got, "plugin": want})
+    dx = [f["dx"] for f in summary["frames"]]
+    dy = [f["dy"] for f in summary["frames"]]
+    ok = not different and not missing and not correction_mismatch and identical == len(summary["frames"])
+    return {
+        "case": name,
+        "ok": ok,
+        "input": rel_input,
+        "cli_args": args,
+        "input_description": summary["input"]["description"],
+        "output": summary["output"],
+        "tracking_status": summary.get("tracking", {}).get("status"),
+        "targets": len(summary["frames"]),
+        "identical_files": identical,
+        "different_files": different[:10],
+        "missing_files": missing[:10],
+        "corrections_checked": sum(1 for f in summary["frames"] if f["frame"] in logged),
+        "correction_mismatches": correction_mismatch[:10],
+        "dx_range_px": [min(dx), max(dx)],
+        "dy_range_px": [min(dy), max(dy)],
+        "cli_warnings": summary["warnings"],
+        "plugin_host": h.stdout.strip(),
+        "cli_seconds": round(cli_seconds, 2),
+        "plugin_seconds": round(host_seconds, 2),
+        "output_sha256_first": sha256(cli_out / files[0]) if files else None,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--build", required=True, type=Path)
+    ap.add_argument("--fixtures", required=True, type=Path)
+    ap.add_argument("--work", required=True, type=Path)
+    ap.add_argument("--plugin", type=Path)
+    ap.add_argument("--report", type=Path)
+    ap.add_argument("--case", action="append")
+    a = ap.parse_args()
+    plugin = a.plugin or next(a.build.glob("FilmGateStabilizer.ofx.bundle/Contents/*/FilmGateStabilizer.ofx"), None)
+    if plugin is None:
+        plugin = a.build / "FilmGateStabilizer.ofx"
+    a.work.mkdir(parents=True, exist_ok=True)
+    export = a.work / "night-perfs-tracking.ofx.txt"
+    # A tracking file for the tracking-file case, written by fgs_cli itself.
+    subprocess.run([str(a.build / "fgs_cli"), str(a.fixtures / "night/dpx10"), "--track", "perforations", "--analyze-only",
+                    "--export-tracking", str(export), "--quiet", "--compact"], check=True, capture_output=True)
+    results = []
+    for name, rel, args in CASES:
+        if a.case and name not in a.case:
+            continue
+        args = [x.replace("{export}", str(export)) for x in args]
+        res = run_case(name, rel, args, a.build, plugin, a.fixtures, a.work)
+        results.append(res)
+        status = "MATCH" if res["ok"] else "DIFFER"
+        detail = res.get("reason") or f"{res['identical_files']}/{res['targets']} files identical, corrections checked {res['corrections_checked']}"
+        print(f"{status:6} {name}: {detail}", flush=True)
+    report = {
+        "plugin": str(plugin),
+        "plugin_sha256": sha256(plugin),
+        "cli_sha256": sha256(a.build / "fgs_cli"),
+        "machine": os.uname().nodename if hasattr(os, "uname") else "",
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "all_match": all(r["ok"] for r in results),
+        "cases": results,
+    }
+    if a.report:
+        a.report.write_text(json.dumps(report, indent=2) + "\n")
+    print("ALL MATCH" if report["all_match"] else "MISMATCH", flush=True)
+    return 0 if report["all_match"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

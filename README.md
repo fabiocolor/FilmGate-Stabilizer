@@ -42,6 +42,10 @@ One effect does everything, with no separate analysis pass needed:
   16-bit images in DustBuster+.
 - **Optional tracking files:** existing projects and tricky reels can still use
   tracking files written by the included [command-line analyzer](docs/ANALYZER.md).
+- **Headless command line:** `fgs_cli` runs the plugin's own tracking and shift
+  on DPX and OpenEXR sequences or single frames without an OFX host, with every
+  plugin control as a flag and a JSON summary, for batch work and agents
+  ([docs/CLI.md](docs/CLI.md)).
 
 ## What it does
 
@@ -187,12 +191,28 @@ The plugin writes a diagnostic log (edges found, per-frame shifts, GPU path,
 errors). Its location is in the [user guide](docs/USER_GUIDE.md#plugin-log).
 Please attach it when reporting a problem.
 
+## Headless command line
+
+`fgs_cli` stabilizes DPX or EXR frames without a host, using the plugin's own
+code; its output is byte-identical to the plugin's CPU render
+([parity results](docs/CLI_PARITY.md)).
+
+```sh
+fgs_cli /scans/reel1/reel1.%07d.dpx -o /renders/reel1_fgs --frames 1001-1100 --track perforations
+```
+
+Neighbouring frames are read for tracking, only the target frames are written,
+the input folder is never written to, and a JSON summary (settings, per-frame
+corrections, timings, warnings) goes to stdout. See [docs/CLI.md](docs/CLI.md).
+
 ## Build from source
 
 ```sh
 cmake -S ofx -B ofx/build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build ofx/build/native --config Release --parallel
 ```
+
+This also builds `fgs_cli` when zlib is found.
 
 Platform options (macOS universal builds, Windows NSIS, Linux glibc 2.28
 packaging and test suites) are in [docs/BUILD.md](docs/BUILD.md). There is no
@@ -205,7 +225,7 @@ it saves you work, you can support it on [Ko-fi](https://ko-fi.com/fabiocolor).
 Contributions, bug reports and test footage are welcome too.
 
 - Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
-- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Release notes](docs/RELEASE_NOTES.md)
+- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Headless CLI](docs/CLI.md) · [Release notes](docs/RELEASE_NOTES.md)
 
 Results from hosts, systems and GPUs I haven't tested are very welcome.
 

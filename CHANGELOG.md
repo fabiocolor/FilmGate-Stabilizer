@@ -2,6 +2,21 @@
 
 Longer notes for each release are in [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
+## Unreleased
+
+Added
+- `fgs_cli`, a headless command line: runs the plugin's live tracking and
+  windowed-sinc shift on DPX and OpenEXR sequences or single frames without an
+  OFX host. Every plugin control is a flag with the plugin's name, default and
+  range; neighbouring frames give temporal context while only the target frames
+  are written; output never goes into the input folder or over existing files;
+  a JSON summary, `--dry-run`, `--analyze-only` and tracking export (CSV, JSON,
+  or a tracking file the plugin applies with **Use Frame Numbers**).
+  See [docs/CLI.md](docs/CLI.md).
+- Parity check against the plugin binary (`ofx/tests/cli_parity.py` with
+  `fgs_parity_host`) and contract checks (`ofx/tests/cli_contract.py`), run on
+  real film-scan frames; results in [docs/CLI_PARITY.md](docs/CLI_PARITY.md).
+
 ## 1.4.0
 
 Added
