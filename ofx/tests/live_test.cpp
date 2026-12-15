@@ -115,7 +115,688 @@ static void run(const char* name, bool brightSurround, bool darkMiddle) {
   expect(ssolved == 2 * n, "perforation axes solved", ssolved, 2 * n);
 }
 
+static void clippedPerforationFallback() {
+  fgs::Reading holes, edge;
+  holes.value = -34.3;
+  edge.a = 47.9;
+  edge.b = -38.3;
+  edge.disagree = true;
+  fgs::checkClippedPerforationReading(holes, edge, 1152);
+  expect(holes.supported() && holes.value == -38.3, "aperture corroborates the surviving row", holes.value, -38.3);
+
+  holes = fgs::Reading{};
+  holes.value = -34.3;
+  edge = fgs::Reading{};
+  edge.value = -33.6;
+  edge.quality = 0.4;
+  fgs::checkClippedPerforationReading(holes, edge, 1152);
+  expect(holes.value == -34.3, "weak aperture alone cannot replace the perforations", holes.value, -34.3);
+
+  holes = fgs::Reading{};
+  holes.a = 4.4;
+  holes.b = -33.9;
+  holes.disagree = true;
+  fgs::checkClippedPerforationReading(holes, fgs::Reading{}, 1152);
+  expect(!holes.disagree && !std::isfinite(holes.value), "unconfirmed large split is left to gap filling", holes.disagree, 0);
+}
+
+static void thinFrameLineNearCrop() {
+  const int w = 480, h = 360, radius = 12;
+  const bool use[4] = {true, true, true, true};
+  const std::array<double, 4> moves{0, 2, -1.5, 3};
+  std::vector<Gray> frames(moves.size());
+  std::vector<const Gray*> samples;
+  for (size_t i = 0; i < moves.size(); ++i) {
+    Gray& g = frames[i];
+    g.width = w;
+    g.height = h;
+    g.v.resize(size_t(w) * h);
+    for (int y = 0; y < h; ++y) {
+      const double seam = box(2 + moves[i], 6 + moves[i], y);
+      for (int x = 0; x < w; ++x) {
+        const double scene = 0.59 + 0.06 * std::cos(0.025 * x - 0.07 * y + i);
+        g.v[size_t(y) * w + x] = float(scene * (1 - seam) + 0.19 * seam);
+      }
+    }
+    samples.push_back(&g);
+  }
+  const fgs::Setup setup = fgs::setupTracking(samples, samples, fgs::kTrackAutomatic, 2, use, radius);
+  expect(setup.geometry.frameLineWidth[fgs::kTop] > 0 && setup.trusted[1],
+         "automatic finds the top frame line beside the crop", setup.geometry.frameLineWidth[fgs::kTop], 4);
+  for (size_t i = 0; i < moves.size(); ++i) {
+    const auto r = fgs::readFrame(frames[i], frames[i], setup, use, radius);
+    expect(std::abs(r[1].value + moves[i]) < 0.6, "track the real top frame line", r[1].value, -moves[i]);
+    expect(!std::isfinite(r[0].value), "horizontal frame line leaves X alone", r[0].value, fgs::kNaN);
+  }
+
+  // A stationary strip at the same location is not evidence of film movement.
+  samples.assign(moves.size(), &frames.front());
+  fgs::Geometry stationary;
+  stationary.width = w;
+  stationary.height = h;
+  expect(!fgs::detectThinFrameEdges(stationary, samples, use, radius),
+         "reject a stationary strip", stationary.frameLineWidth[fgs::kTop], 0);
+}
+
+static void lineSpacing() {
+  fgs::Reading pair;
+  pair.value = 12.; pair.a = 10.; pair.b = 14.; pair.fromLines = true;
+  expect(pair.stableLinePair(), "matching pair of dividers", 0, 0);
+  std::vector<fgs::Reading> win(7, pair);
+  for (auto& v : win) { v.b = 1.; v.value = 5.5; }
+  win[3] = pair;
+  expect(fgs::resolveReading(win, 3, 5.) == 12., "spacing matches reference", 0, 0);
+  win.assign(7, pair);
+  win[3].b = -1.; win[3].value = 4.5;
+  expect(!win[3].stableLinePair(), "divergent pair needs context", 0, 0);
+  expect(fgs::resolveReading(win, 3, 5.) == 10., "outlier line replaced by confirmed partner", 0, 0);
+  pair.b = fgs::kNaN;
+  expect(!pair.stableLinePair(), "single line needs context", 0, 0);
+}
+
+static void pairedApertureMidpoint() {
+  fgs::Edge top, bottom, refTop, refBottom;
+  refTop.position = top.position = 32;
+  refBottom.position = 1040;
+  bottom.position = 1048;
+  refTop.strength = refBottom.strength = top.strength = bottom.strength = 0.4;
+  const auto ordinary = fgs::solveAxis(top, bottom, refTop, refBottom, 36, 1080);
+  expect(ordinary.disagree, "unconfirmed edges keep the normal agreement limit", ordinary.used, 0);
+  const auto paired = fgs::solveAxis(top, bottom, refTop, refBottom, 36, 1080, true);
+  expect(paired.used == 2 && paired.shift == -4, "registered aperture edges hold the midpoint", paired.shift, -4);
+  bottom.position = 1056;
+  const auto lost = fgs::solveAxis(top, bottom, refTop, refBottom, 36, 1080, true);
+  expect(lost.disagree, "a large separation change is still rejected", lost.used, 0);
+}
+
+static void preferVerifiedPictureEdge() {
+  const bool follow[2] = {false, true};
+  std::array<fgs::Reading, 2> perforations, aperture;
+  perforations[1].value = 2;
+  aperture[1].a = 23;
+  aperture[1].b = 25;
+  aperture[1].value = 24;
+  auto r = perforations;
+  fgs::followFrameEdges(r, aperture, follow, 1440, 1080);
+  expect(r[1].value == 24 && r[1].fromLines && r[1].holes == 2,
+         "two verified picture edges can move independently of the perforations", r[1].value, 24);
+
+  aperture[1].wide = true;
+  r = perforations;
+  fgs::followFrameEdges(r, aperture, follow, 1440, 1080);
+  expect(r[1].needsLines && r[1].value == 2, "a distant wide match needs corroboration", r[1].value, 2);
+
+  aperture[1].wide = false;
+  aperture[1].b = fgs::kNaN;
+  r = perforations;
+  fgs::followFrameEdges(r, aperture, follow, 1440, 1080);
+  expect(r[1].needsLines && r[1].value == 2, "a distant single edge needs corroboration", r[1].value, 2);
+}
+
+static void pairedPerforationWallLoss() {
+  const int w = 420, h = 300, radius = 16;
+  constexpr double dx = 4, dy = -3;
+  Gray ref = frame(w, h, 0, 0, 100, 1, false);
+  Gray cur = frame(w, h, dx, dy, 101, 1, false);
+  const int sideWidth = 55;
+  for (int y = 0; y < h; ++y) {
+    for (int x = w - sideWidth; x < w; ++x) {
+      ref.v[size_t(y) * w + x] = float(0.55 + 0.4 * box(w - 44, w - 20, x) * box(12, 32, y % 60));
+      cur.v[size_t(y) * w + x] = float(0.55 + 0.4 * box(w - 44 + dx, w - 20 + dx, x) * box(12 + dy, 32 + dy, y % 60));
+    }
+  }
+  fgs::Geometry geo;
+  fgs::Strip primary = fgs::detectStrip(std::vector<const Gray*>{&ref, &cur}, geo, fgs::kLeft, radius);
+  primary.holePatches.clear();
+  primary.holeCols.clear();  // the primary can only read the whole margin sideways
+  const fgs::Reading margin = fgs::readStrip(cur, primary, radius)[0];
+  expect(margin.supported(), "whole margin offers a sideways candidate", margin.value, -dx);
+
+  fgs::Strip secondary = primary;
+  secondary.x0 = w - sideWidth;
+  secondary.x1 = w;
+  secondary.hole0 = w - 44;
+  secondary.hole1 = w - 20;
+  secondary.pitch = 60;
+  secondary.brightHoles = true;
+  secondary.rows = fgs::rowProfile(ref, secondary.hole0, secondary.hole1,
+                                   secondary.y0 - radius, secondary.y1 + radius);
+  fgs::buildHolePatches(secondary, ref, geo, fgs::kRight, radius);
+  const auto both = fgs::readStrips(cur, primary, secondary, radius);
+  expect(!secondary.holePatches.empty() && std::abs(both[0].value + dx) < 0.35,
+         "read sideways motion from the visible hole walls", both[0].value, -dx);
+
+  // Remove the cue across its full search area.
+  for (int y = 0; y < h; ++y)
+    std::fill_n(cur.v.begin() + size_t(y) * w + w / 2, w / 2, 0.55f);
+  const auto lost = fgs::readStrips(cur, primary, secondary, radius);
+  expect(!std::isfinite(lost[0].value) && !lost[0].disagree,
+         "missing wall gives no sideways reading", lost[0].value, fgs::kNaN);
+  expect(std::abs(lost[1].value + dy) < 0.35,
+         "missing wall preserves vertical tracking", lost[1].value, -dy);
+}
+
+// Letterbox and pillarbox bars are reported; a film's own dark border is not.
+static void blackBarWarning() {
+  const int w = 420, h = 300;
+  const auto bars = [&](int l, int r, int t, int b, double level, double grain, bool weave) {
+    std::vector<Gray> f;
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> noise(-1, 1);
+    for (int i = 0; i < 5; ++i) {
+      f.push_back(frame(w, h, i * 1.5, -i, 40 + i, 1.0, false));
+      const int m = weave ? i * 3 : 0;  // a real border moves with the film
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+          if (x < l + m || x >= w - r + m || y < t || y >= h - b) f.back().v[size_t(y) * w + x] = float(level + grain * noise(rng));
+    }
+    std::vector<const Gray*> views;
+    for (const auto& g : f) views.push_back(&g);
+    return fgs::blackBars(views);
+  };
+  const auto is = [&](const char* what, int got, int want) { expect(got == want, what, got, want); };
+  is("no bars", bars(0, 0, 0, 0, 0, 0, false), 0);
+  is("pillarbox", bars(50, 50, 0, 0, 0, 0, false), 1);
+  is("pillarbox, video black with codec noise", bars(50, 50, 0, 0, 0.0625, 0.004, false), 1);
+  is("letterbox", bars(0, 0, 30, 30, 0, 0, false), 2);
+  is("both", bars(40, 40, 20, 20, 0, 0, false), 3);
+  is("bar on one side only", bars(50, 0, 0, 0, 0, 0, false), 0);
+  is("dark film border with grain", bars(50, 50, 0, 0, 0.04, 0.012, false), 0);
+  is("clipped black border that weaves", bars(50, 50, 0, 0, 0, 0, true), 0);
+  is("black frames", bars(w, 0, 0, 0, 0, 0, false), 0);
+}
+
+// Reference: Automatic starts from the middle of the clip. Were the middle frame a splice, the
+// film is set up from another frame and still held.
+static void automaticReference() {
+  const auto t = fgs::automaticSampleTimes(100, 195);
+  expect(t.size() == 7 && t.front() == 147, "automatic samples start in the middle", double(t.front()), 147);
+  for (long s : t) expect(s >= 100 && s <= 195, "automatic sample inside the clip", double(s), 100);
+  expect(fgs::automaticSampleTimes(5, 5).size() == 1, "automatic samples, one frame", 0, 1);
+  expect(fgs::automaticSampleTimes(0, 100000).back() == 50048, "automatic samples stay near the middle", double(fgs::automaticSampleTimes(0, 100000).back()), 50048);
+  const int w = 420, h = 300, radius = 16;
+  for (bool splice : {false, true}) {
+    std::vector<std::array<double, 2>> moves{{2, -3}, {-4, 1}, {5, 2}, {0, -5}, {-2, 4}, {3, 3}, {-5, -1}};
+    std::vector<Gray> raw, edge;
+    for (size_t i = 0; i < moves.size(); ++i) {
+      raw.push_back(frame(w, h, moves[i][0], moves[i][1], unsigned(60 + i), 1.0, false));
+      if (splice && i == 0) std::fill(raw[0].v.begin(), raw[0].v.end(), 0.02f);
+      edge.push_back(raw.back());
+      for (float& v : edge.back().v) v = fgs::perceptual(v);
+    }
+    std::vector<const Gray*> r, e;
+    for (size_t i = 0; i < raw.size(); ++i) { r.push_back(&raw[i]); e.push_back(&edge[i]); }
+    const bool use[4] = {true, true, true, true};
+    const auto st = fgs::setupAutomatic(r, e, fgs::kTrackAutomatic, 2, use, radius);
+    expect(splice ? st.profileSample != 0 : st.profileSample == 0, splice ? "spliced middle replaced" : "middle kept", st.profileSample, 0);
+    const auto& held = moves[size_t(st.profileSample)];
+    for (size_t i = splice ? 1 : 0; i < raw.size(); ++i) {
+      const auto m = fgs::readFrame(raw[i], edge[i], st, use, radius);
+      for (size_t a = 0; a < 2; ++a)
+        expect(std::abs(m[a].value - (held[a] - moves[i][a])) < 0.5, "automatic reference holds the film", m[a].value, held[a] - moves[i][a]);
+    }
+  }
+}
+
+// One hole per frame: the frame lines must not pass for two more holes.
+static void frameLinesAreNotHoles() {
+  const int w = 480, h = 360, radius = 16;
+  std::vector<Gray> frames;
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<float> noise(-1, 1);
+  for (double dy : {0.0, 3.0, -2.0, 4.0, -3.0}) {
+    Gray g;
+    g.width = w; g.height = h; g.v.resize(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const double line = std::min(1.0, box(12 + dy, 18 + dy, y) + box(344 + dy, 350 + dy, y));
+        g.v[size_t(y) * w + x] = float((1 - line) * 0.6 + line * 0.02 + 0.01 * noise(rng));
+      }
+    frames.push_back(g);
+  }
+  std::vector<const Gray*> p;
+  for (const Gray& g : frames) p.push_back(&g);
+  const bool use[4] = {true, true, true, true};
+  fgs::Setup st;
+  st.geometry = fgs::detectGeometry(p, radius);
+  st.strip.found = true;
+  st.strip.pitch = 185;  // frame lines 332 apart: 1.8 spacings
+  expect(fgs::holesAreFrameLines(p, st, use, radius), "frame lines taken for holes are caught", 0, 1);
+  for (int pitch : {332, 166, 83}) {  // one, two and four holes per frame
+    st.strip.pitch = pitch;
+    expect(!fgs::holesAreFrameLines(p, st, use, radius), "real hole spacing is kept", pitch, 0);
+  }
+}
+
+// Video black expands to zero in Resolve. The seven-pixel scanner border then
+// has a stronger perceptual gradient than the moving aperture on all four sides.
+static void scannerBorder() {
+  Gray g;
+  g.width = g.height = 200;
+  g.v.resize(200 * 200);
+  fgs::Geometry geo;
+  geo.width = geo.height = 200;
+  const bool use[] = {true, true, true, true};
+  for (int side = 0; side < 4; ++side) {
+    geo.found[side] = true;
+    geo.center[side] = fgs::inward(side) > 0 ? 35 : 165;
+  }
+  for (int shift : {0, -4, 3}) {
+    for (int y = 0; y < 200; ++y)
+      for (int x = 0; x < 200; ++x) {
+        const bool black = std::min({x, y, 199-x, 199-y}) < 7;
+        const bool picture = x >= 35+shift && x < 165+shift && y >= 35+shift && y < 165+shift;
+        g.v[y*200+x] = fgs::perceptual(black ? 0.f : picture ? 0.30f : 0.08f);
+      }
+    const auto m = fgs::measureEdges(g, geo, use, 51);
+    for (int side = 0; side < 4; ++side) {
+      const double want = geo.center[side] + shift;
+      expect(std::abs(m.edge[side].position - want) < 0.01, "ignore fixed scanner border", m.edge[side].position, want);
+    }
+  }
+}
+
+static void verifyBoundary() {
+  constexpr int w = 350, h = 240, jump = 27;
+  Gray g, next;
+  g.width = w; g.height = h; g.v.resize(w*h);
+  std::mt19937 random(17);
+  for (auto& v : g.v) v = float(random() % 1000) / 1000;
+  next = g;
+  for (int y = jump; y < h; ++y)
+    for (int x = 0; x < w; ++x) next.v[y*w+x] = g.at(x,y-jump);
+  fgs::Reading edge;
+  edge.value = jump - 2;
+  auto vote = [&]() { return fgs::confirmEndShift(g, next, edge, -2, 20, 2*h); };
+  expect(vote() == edge.value, "confirmed boundary slip", vote(), edge.value);
+  fgs::Reading split;
+  split.disagree = true;
+  split.a = -jump;
+  split.b = jump - 2;
+  const double chosen = fgs::confirmEndShift(g, next, split, -2, 20, 2*h);
+  expect(chosen == split.b, "picture selects one of two borders", chosen, split.b);
+  const double reverse = fgs::confirmEndShift(next, g, split, 0, 20, 2*h);
+  expect(reverse == split.a, "opposite endpoint", reverse, split.a);
+  edge.value = -jump;
+  expect(!std::isfinite(vote()), "reject contradictory border", vote(), fgs::kNaN);
+  edge.value = jump - 2;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w/2; ++x) next.v[y*w+x] = g.at(x,y);
+  expect(!std::isfinite(vote()), "moving foreground cannot confirm slip", vote(), fgs::kNaN);
+
+  std::fill(next.v.begin(), next.v.end(), 0.4f);
+  expect(!std::isfinite(vote()), "blank neighbour cannot confirm slip", vote(), fgs::kNaN);
+  fgs::Geometry geo;
+  geo.width = w; geo.height = h;
+  bool use[4] = {true,true,true,true};
+  std::vector<const Gray*> samples{&g,&next};
+  const auto trust = fgs::edgeTrust(samples, geo, {}, use, 12);
+  expect(!trust[0] && !trust[1], "absent edges have no trusted axis", trust[0] || trust[1], 0);
+}
+
+static void largePerforations() {
+  auto scan = [](int dx, int dy, bool both) {
+    Gray g;
+    g.width = 800; g.height = 600;
+    g.v.assign(800*600, 0.35f);
+    for (int y0 : {65, 460}) {
+      if (y0 == 460 && !both) break;
+      for (int y = y0; y < y0 + 64; ++y)
+        for (int x = 640; x < 736; ++x) g.v[(y+dy)*800+x+dx] = 0.98f;
+    }
+    return g;
+  };
+  fgs::Strip s;
+  s.found = true; s.side = fgs::kRight; s.radius = 45; s.pitch = 395;
+  s.pair = fgs::largeHoles(scan(0,0,true),s.side);
+  auto reading = fgs::readStrip(scan(-11,14,true),s,20);
+  expect(reading[0].value == 11 && reading[1].value == -14, "two large holes", reading[0].value, 11);
+  reading = fgs::readStrip(scan(-49,14,true),s,20);
+  expect(!std::isfinite(reading[0].value), "out of range hole pair", reading[0].value, fgs::kNaN);
+  auto tilted = scan(10, 0, true);
+  const auto opposite = scan(-10, 0, true);
+  std::copy_n(opposite.v.begin(), 800 * 300, tilted.v.begin());
+  reading = fgs::readStrip(tilted, s, 20);
+  expect(reading[0].value == 0, "tilted holes retain midpoint", reading[0].value, 0);
+  auto damaged = scan(-11,14,true);
+  for (int y = 100; y < 104; ++y)
+    for (int x = 620; x < 750; ++x) damaged.v[y*800+x] = 0.25f;
+  reading = fgs::readStrip(damaged,s,20);
+  expect(std::abs(reading[1].value + 14) < 1, "scratched hole pair", reading[1].value, -14);
+  reading = fgs::readStrip(scan(-11,14,false),s,20);
+  expect(!std::isfinite(reading[0].value), "unpaired mark ignored", reading[0].value, fgs::kNaN);
+}
+
+static void softEdges() {
+  // A hard gate with a rising picture behind it keeps its original location.
+  std::vector<double> step(64, 0.2);
+  for (int i = 32; i < 64; ++i) step[size_t(i)] = std::sqrt(0.4 + 0.018 * (i - 32));
+  auto sharp = fgs::edgeInProfile(step, 0, fgs::kLeft, false);
+  const double old = sharp.position;
+  fgs::refineSoftEdge(step, 0, fgs::kLeft, false, sharp);
+  expect(sharp.ok() && sharp.position == old, "sharp edge with a ramp", sharp.position, old);
+
+  // Keep the position of a defocused aperture as its blur and subpixel phase change.
+  for (int side : {fgs::kLeft, fgs::kRight, fgs::kTop, fgs::kBottom}) {
+    for (bool bright : {false, true}) {
+      for (double sigma : {3.5, 4.2, 5.0}) {
+        for (double shift : {-11.65, -0.19, 0.0, 3.46, 13.89}) {
+          const double centre = 64 + shift;
+          const double sign = fgs::inward(side) * (bright ? -1 : 1);
+          Gray g;
+          g.width = g.height = 128;
+          g.v.resize(128 * 128);
+          for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x) {
+              const double u = (fgs::vertical(side) ? x : y) + 0.5 - centre;
+              g.v[y * 128 + x] = float(std::sqrt(0.25 + 0.24 * std::erf(sign * u / (sigma * std::sqrt(2.0)))));
+            }
+          const auto m = fgs::findEdge(g, side, 64, 32, bright, 20, 108, 128);
+          expect(std::abs(m.position - centre) < 0.12, "soft edge centre", m.position, centre);
+        }
+      }
+    }
+  }
+}
+
+static void correlationOffsets() {
+  // Exercise the first and last vector groups and the scalar tail. The
+  // pattern slides by known whole samples with an exposure change.
+  std::mt19937 rng(44);
+  std::uniform_real_distribution<double> noise(-1, 1);
+  for (int radius : {2, 4, 6, 7, 8, 11, 13, 19, 32, 51}) {
+    const int length = 203;
+    std::vector<double> ref(size_t(length + radius * 2));
+    for (auto& x : ref) x = noise(rng);
+    for (int offset = 0; offset <= radius * 2; ++offset) {
+      std::vector<double> cur(length);
+      for (int i = 0; i < length; ++i) cur[i] = 0.4 + 0.25 * ref[size_t(i + offset)];
+      double quality = 0;
+      const double shift = fgs::bestShift(ref, cur, radius, &quality);
+      expect(std::abs(quality - 1) < 1e-10, "peak correlation", quality, 1);
+      if (offset == 0 || offset == 2 * radius)
+        expect(!std::isfinite(shift), "no peak outside search", shift, fgs::kNaN);
+      else
+        expect(std::abs(shift - (radius - offset)) < 0.03, "profile displacement", shift, radius - offset);
+    }
+    expect(!std::isfinite(fgs::bestShift(ref, std::vector<double>(length, 0.5), radius)),
+           "uniform profile", 0, 0);
+  }
+  for (int size = 12; size <= 26; ++size) {
+    Gray tiny;
+    tiny.width = tiny.height = size;
+    tiny.v.assign(size_t(size * size), 0.2f);
+    for (int y = 0; y < size; ++y) tiny.v[size_t(y * size + 4)] = 0.9f;
+    const auto g = fgs::detectGeometry<Gray>({&tiny}, 4);
+    expect(!g.found[fgs::kLeft], "tiny scan without a usable margin", size, size);
+  }
+}
+
+static void croppedPerforations() {
+  const int w = 640, h = 480;
+  auto scan = [&](int side, double dx, double dy, bool second = true) {
+    Gray g;
+    g.width = w;
+    g.height = h;
+    g.v.assign(size_t(w) * h, 0.26f);
+    for (int y = 0; y < h; ++y) {
+      const double hole = box(-9 + dy, 95 + dy, y) + (second ? box(358 + dy, 483 + dy, y) : 0.);
+      for (int x = 0; x < w; ++x) {
+        const double wall = side == fgs::kLeft ? box(-30, 85 + dx, x) : box(w - 85 + dx, w + 30, x);
+        g.v[size_t(y)*w + x] += float(0.53 * wall * hole);
+      }
+    }
+    return g;
+  };
+  const bool use[4] = {true, true, true, true};
+  for (int side : {fgs::kLeft, fgs::kRight}) {
+    std::vector<Gray> frames;
+    for (double offset : {0., 3.25, -1.5, 5.75, -2.25}) frames.push_back(scan(side, offset, -offset));
+    std::vector<const Gray*> views;
+    for (const auto& f : frames) views.push_back(&f);
+    const auto st = fgs::setupAutomatic(views, views, fgs::kTrackAutomatic, 2, use, 16);
+    expect(st.strip.cropped && st.side == side, "cropped perforation pair", st.side, side);
+    const auto r = fgs::readFrame(frames[1], frames[1], st, use, 16);
+    expect(r[0].supported() && std::abs(r[0].value + 3.25) < 0.01, "inside walls of cropped holes", r[0].value, -3.25);
+    expect(r[1].supported() && std::abs(r[1].value - 3.25) < 0.01, "facing edges of cropped holes", r[1].value, 3.25);
+    const Gray torn = scan(side, 0, 0, false);
+    const auto lost = fgs::readStrip(torn, st.strip, 16);
+    expect(!std::isfinite(lost[0].value) && !std::isfinite(lost[1].value),
+           "a single bright patch is insufficient", lost[0].value, fgs::kNaN);
+    views.back() = &torn;
+    expect(!fgs::croppedSetup(views, views, side, 16).strip.found,
+           "incomplete pair requires a full search", 0, 0);
+    const auto far = fgs::readStrip(scan(side, 20, 0), st.strip, 16);
+    expect(!std::isfinite(far[0].value), "cropped holes respect the search limit", far[0].value, fgs::kNaN);
+  }
+}
+
+static void fadedOppositeEdge() {
+  Gray g;
+  g.width = 720;
+  g.height = 480;
+  g.v.resize(size_t(g.width) * g.height, 0.15f);
+  for (int y = 0; y < g.height; ++y)
+    for (int x = 0; x < g.width; ++x)
+      g.v[size_t(y)*g.width + x] += float(0.12 * box(22, 696.5, x));
+  fgs::Geometry geo;
+  geo.width = g.width;
+  geo.height = g.height;
+  geo.found[0] = geo.found[1] = true;
+  geo.center[0] = 20;
+  geo.center[1] = 695;
+  const bool both[4] = {true, true, false, false}, one[4] = {true, false, false, false};
+  fgs::EdgeSet ref, here;
+  ref.edge[0] = {20, 0.12, 1., 1.};
+  ref.edge[1] = {695, 0.12, 1., 0.7};
+  here.edge[0] = {22, 0.12, 1., 1.};
+  fgs::recoverOppositeEdge(g, geo, ref, one, 18, 0, here);
+  expect(!here.edge[1].ok(), "respect disabled edge", 0, 0);
+  fgs::recoverOppositeEdge(g, geo, ref, both, 18, 0, here);
+  expect(std::abs(here.edge[1].position - 696.5) < 0.01, "confirmed opposite edge", here.edge[1].position, 696.5);
+  here.edge[1] = {};
+  here.edge[0].position = 28.;
+  fgs::recoverOppositeEdge(g, geo, ref, both, 18, 0, here);
+  expect(!here.edge[1].ok(), "exclude conflicting fallback transition", 0, 0);
+}
+
+static void broadAperture() {
+  constexpr int w = 1024, h = 768;
+  auto ramp = [](double d) { return std::clamp(0.5 + d/10., 0., 1.); };
+  std::vector<Gray> scans;
+  for (double shift : {0., 2.25, -3.5, 4.75, 0.5}) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.resize(size_t(w)*h);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const double v = ramp(x + .5 - 102. - shift) * ramp(y + .5 - 69. + shift) * ramp(689. - shift - y - .5);
+        g.v[size_t(y)*w+x] = float(0.25 + 0.32*v);
+      }
+    scans.push_back(std::move(g));
+  }
+  std::vector<const Gray*> views;
+  for (const auto& f : scans) views.push_back(&f);
+  bool use[4] = {true,true,true,true};
+  fgs::Setup setup;
+  fgs::considerBroadAperture(setup, views, use, 26);
+  expect(setup.geometry.broad[0] && setup.geometry.broad[2] && setup.geometry.broad[3],
+         "soft surround confirmed on three sides", 0, 0);
+  const auto d = fgs::readFrame(scans[1], scans[1], setup, use, 26);
+  expect(std::abs(d[0].value + 2.25) < 0.15, "wide border X", d[0].value, -2.25);
+  expect(std::abs(d[1].value - 2.25) < 0.15, "wide border Y", d[1].value, 2.25);
+  fgs::Setup flat;
+  for (int side : {0, 2, 3}) flat.geometry.padPos[side] = setup.geometry.center[side];
+  fgs::Setup still = flat;
+  fgs::considerBroadAperture(flat, views, use, 26);
+  expect(flat.geometry.broad[0], "moving flat surround", 0, 0);
+  std::vector<const Gray*> same(views.size(), views.front());
+  fgs::considerBroadAperture(still, same, use, 26);
+  expect(!still.geometry.broad[0], "stationary soft padding", 0, 0);
+  fgs::Setup two;
+  two.trusted[0] = two.trusted[1] = false;
+  use[0] = false;
+  fgs::considerBroadAperture(two, views, use, 26);
+  expect(!two.trusted[0] && !two.trusted[1], "disabled side cannot confirm an aperture", 0, 0);
+  use[0] = true;
+  for (Gray& g : scans) {
+    for (int y = 0; y < h; ++y)
+      std::fill_n(g.v.data() + size_t(y)*w, 95, (y & 32) ? 0.75f : 0.25f);
+  }
+  fgs::considerBroadAperture(two, views, use, 26);
+  expect(!two.trusted[0] && !two.trusted[1], "content outside a soft transition", 0, 0);
+}
+
+static void croppedMargin() {
+  constexpr int w = 960, h = 720, radius = 24;
+  auto base = [=] {
+    fgs::Setup st;
+    auto& geo = st.geometry;
+    geo.width = w; geo.height = h;
+    geo.found[2] = geo.found[3] = true;
+    geo.center[2] = 20; geo.center[3] = h-20;
+    st.trusted[0] = false;
+    st.trusted[1] = true;
+    return st;
+  };
+  std::vector<Gray> scans;
+  for (double depth : {7., 9.25, 11.5, 4.75, 5.5}) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.resize(size_t(w)*h, 0.5f);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < 20; ++x)
+        g.v[size_t(y)*w + x] -= float(0.2 * box(0, depth, x));
+    scans.push_back(std::move(g));
+  }
+  std::vector<const Gray*> frames;
+  for (auto& scan : scans) frames.push_back(&scan);
+  const bool use[4] = {true,true,true,true};
+  auto st = base();
+  fgs::considerMargins(st, frames, use, radius);
+  expect(st.geometry.margin[0] && st.trusted[0], "narrow margin seen across the samples", 0, 0);
+  const auto r = fgs::readFrame(scans[1], scans[1], st, use, radius);
+  expect(std::abs(r[0].value + 2.25) < 0.01, "narrow moving border", r[0].value, -2.25);
+  for (Gray& g : scans)
+    for (int y = 0; y < h; ++y)
+      std::reverse(g.v.begin() + size_t(y)*w, g.v.begin() + size_t(y+1)*w);
+  st = base();
+  st.geometry.found[1] = true;
+  st.geometry.center[1] = w-7;
+  fgs::considerMargins(st, frames, use, radius);
+  expect(st.geometry.margin[1] && st.trusted[0], "recover incomplete right line", 0, 0);
+  const auto right = fgs::readFrame(scans[1], scans[1], st, use, radius);
+  expect(std::abs(right[0].value - 2.25) < 0.01, "right margin movement", right[0].value, 2.25);
+  st = base();
+  st.geometry.found[1] = true;
+  st.geometry.center[1] = w-24;
+  fgs::considerMargins(st, frames, use, radius);
+  expect(!st.trusted[0], "unrelated right margin", 0, 0);
+  st = base();
+  std::fill(frames.begin(), frames.end(), &scans.front());
+  fgs::considerMargins(st, frames, use, radius);
+  expect(!st.trusted[0], "stationary raster boundary", 0, 0);
+}
+
+// A scan can end inside the search area. In each corner test positive,
+// negative and zero displacement for a patch and both single-axis modes.
+static void borderRegions() {
+  constexpr int w = 320, h = 240;
+  auto view = [=](int sx, int sy) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.resize(size_t(w)*h);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        bool inside = x >= 9+sx && x < w-9+sx && y >= 9+sy && y < h-9+sy;
+        g.v[size_t(y)*w+x] = inside ? 0.8f : 0.18f;
+      }
+    return g;
+  };
+  const Gray ref = view(0, 0);
+  for (double x : {0.03, 0.97})
+    for (double y : {0.04, 0.96})
+      for (int mode : {1, 2, 3}) {
+        const auto reg = fgs::detectCustomRegion(ref, {true, x, y, 12., mode});
+        expect(reg.found, "region at edge of raster", reg.found, 1.);
+        for (int dx : {-3, 0, 3})
+          for (int dy : {-3, 0, 3}) {
+            const auto r = fgs::measureCustomRegion(view(dx, dy), reg, 10);
+            if (mode != 2) expect(std::abs(r.dx + dx) < 0.05, "partially visible region X", r.dx, -dx);
+            if (mode != 3) expect(std::abs(r.dy + dy) < 0.05, "partially visible region Y", r.dy, -dy);
+          }
+      }
+}
+
+static void sideBands() {
+  constexpr int w = 1440, h = 780, radius = 36;
+  const bool use[4] = {true, true, true, true};
+  auto frame = [=](int shift, int pinch, bool broken = false) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.resize(size_t(w)*h);
+    const int l = 80 + shift + pinch, r = w - 75 + shift - pinch;
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const bool outer = (x < l-25 && (!broken || (y > h*2/5 && y < h*3/5))) || x >= r+18;
+        g.v[size_t(y)*w+x] = outer ? .75f : x < l || x >= r ? .2f : .5f;
+      }
+    return g;
+  };
+  auto setup = [=] {
+    fgs::Setup st;
+    auto& g = st.geometry;
+    g.width = w; g.height = h;
+    g.center[0] = 80.; g.center[1] = w - 75.;
+    g.center[2] = 30.; g.center[3] = h - 30.;
+    for (auto& side : g.found) side = true;
+    st.trusted[0] = st.trusted[1] = true;
+    return st;
+  };
+  const auto ref = frame(0, 0), a = frame(2, 4), b = frame(-3, 5), damaged = frame(0, 0, true);
+  const std::vector<const Gray*> frames{&ref, &a, &b};
+  auto st = setup();
+  st.reference = fgs::measureEdges(ref, st.geometry, use, radius);
+  fgs::considerSideBands(st, frames, use, radius);
+  expect(!fgs::sideBand(ref, st.geometry, fgs::kTop, radius).outer.ok(), "no side band on frame lines", 0, 0);
+  expect(st.geometry.band[0].inner.ok() && st.geometry.band[1].inner.ok(), "two dark side bands", 0, 0);
+  for (int dx : {-8, 0, 7})
+    for (int pinch : {-19, 0, 20}) {
+      const auto r = fgs::readEdges(frame(dx, pinch), st.geometry, st.reference, use, radius);
+      expect(r[0].supported() && std::abs(r[0].value + dx) < .01, "changing aperture width", r[0].value, -dx);
+    }
+  for (const auto& bad : {std::vector<const Gray*>{&ref, &a, &damaged}, std::vector<const Gray*>{&ref, &ref, &ref}}) {
+    auto other = setup();
+    fgs::considerSideBands(other, bad, use, radius);
+    expect(!other.geometry.band[0].outer.ok(), "partial or stationary border rejected", 0, 0);
+  }
+  auto disabled = setup();
+  const bool one[4] = {false, true, true, true};
+  fgs::considerSideBands(disabled, frames, one, radius);
+  expect(!disabled.geometry.band[1].outer.ok(), "disabled side ignored", 0, 0);
+}
+
 int main() {
+  sideBands();
+  borderRegions();
+  correlationOffsets();
+  softEdges();
+  largePerforations();
+  croppedPerforations();
+  broadAperture();
+  croppedMargin();
+  fadedOppositeEdge();
+  verifyBoundary();
+  scannerBorder();
+  frameLinesAreNotHoles();
+  automaticReference();
+  blackBarWarning();
+  clippedPerforationFallback();
+  thinFrameLineNearCrop();
+  pairedApertureMidpoint();
+  lineSpacing();
+  preferVerifiedPictureEdge();
+  pairedPerforationWallLoss();
   run("dark surround", false, false);
   run("bright surround", true, false);
   run("dark scene in the middle", false, true);

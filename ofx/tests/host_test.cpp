@@ -51,7 +51,7 @@ struct TestImage {
   std::vector<uint8_t> packed;
 };
 struct Clip { Props props; std::map<long, TestImage*> frames; };
-struct Param { Props props; std::string text; int integer = 0; double real = 0; bool isDouble = false; };
+struct Param { Props props; std::string text; int integer = 0; double real = 0; bool isDouble = false, isString = false; };
 struct Effect { Props props; Clip source, output; std::map<std::string, Param> params; };
 Effect& E(OfxImageEffectHandle e) { return *reinterpret_cast<Effect*>(e); }
 std::atomic<int> fetched{0}, released{0}, neighbourFetches{0};
@@ -84,9 +84,20 @@ OfxStatus clipReleaseImage(OfxPropertySetHandle) { ++released; return kOfxStatOK
 OfxStatus paramDefine(OfxParamSetHandle s, const char* type, const char* n, OfxPropertySetHandle* p) {
   auto& param = reinterpret_cast<Effect*>(s)->params[n];
   param.isDouble = type && std::string(type) == kOfxParamTypeDouble;
+  param.isString = type && std::string(type) == kOfxParamTypeString;
   if (param.isDouble) param.real = 1.0;  // strength 1; tests set other values explicitly
   if (type && std::string(type) == kOfxParamTypeBoolean) param.integer = 1;
   *p = H(param.props);
+  return kOfxStatOK;
+}
+OfxStatus paramSetValue(OfxParamHandle h, ...) {
+  auto& p = *reinterpret_cast<Param*>(h);
+  va_list args;
+  va_start(args, h);
+  if (p.isString) p.text = va_arg(args, const char*);
+  else if (p.isDouble) p.real = va_arg(args, double);
+  else p.integer = va_arg(args, int);
+  va_end(args);
   return kOfxStatOK;
 }
 OfxStatus paramGetHandle(OfxParamSetHandle s, const char* n, OfxParamHandle* h, OfxPropertySetHandle* p) {
@@ -161,7 +172,141 @@ std::vector<float> readRaw(const char* path, size_t count) {
   return v;
 }
 
+// An asynchronous host can construct one instance per frame. Only identical
+// complete reference jobs may share work, and only while a caller owns them.
+void testSetupJobs() {
+  LiveKey key;
+  key.width = 3; key.height = 2; key.last = 46;
+  fgs::Gray original{0, 0, 3, 2, {0, 1, 2, 3, 4, 5}};
+  std::atomic<int> captures{0};
+  auto read = [&] { ++captures; return original; };
+  SampleKey source{4, "a", 3, 0, 0, 3, 2};
+  Sample first = captureSample(source, read);
+  std::vector<std::future<Sample>> samples;
+  for (int i = 0; i < 16; ++i)
+    samples.push_back(std::async(std::launch::async, [&] { return captureSample(source, read); }));
+  for (auto& sample : samples) verify(sample.get() == first, "overlapping setups reuse owned luma");
+  verify(captures == 1, "host image converted only once");
+  auto distinct = source;
+  std::get<0>(distinct)++;
+  verify(captureSample(distinct, read) != first, "different time needs a separate sample");
+  std::get<1>(distinct).clear();
+  verify(captureSample(distinct, read) != captureSample(distinct, read), "unidentified samples stay independent");
+  std::weak_ptr<const fgs::Gray> expired = first;
+  first.reset();
+  verify(expired.expired(), "finished capture releases pixels");
+  std::vector<Sample> frames(2, std::make_shared<const fgs::Gray>(original));
+  auto a = joinSetup(key, frames, true);
+  std::weak_ptr<SetupJob> lifetime = a;
+  verify(joinSetup(key, frames, false) != a, "private setup cannot join a shared job");
+  verify(joinSetup(key, frames, false) != joinSetup(key, frames, false), "private setups stay separate");
+  LiveKey other = key;
+  other.last++;
+  verify(joinSetup(other, frames, true) != a, "clip bounds distinguish setups");
+  other = key; other.automaticReference = true;
+  verify(joinSetup(other, frames, true) != a, "reference modes distinguish setups");
+  auto changed = frames;
+  auto otherFrame = original;
+  std::swap(otherFrame.width, otherFrame.height);
+  changed.front() = std::make_shared<const fgs::Gray>(otherFrame);
+  verify(joinSetup(key, changed, true) != a, "sample dimensions distinguish setups");
+  changed = frames;
+  otherFrame = original;
+  changed.back() = std::make_shared<const fgs::Gray>(otherFrame);
+  verify(joinSetup(key, changed, true) == a, "identical data in different buffers can share");
+  otherFrame.v.back() = std::nextafter(5.f, 6.f);
+  changed.back() = std::make_shared<const fgs::Gray>(otherFrame);
+  verify(joinSetup(key, changed, true) != a, "different sample pixels distinguish setups");
+  changed.pop_back();
+  verify(joinSetup(key, changed, true) != a, "missing samples distinguish setups");
+  std::atomic<int> calls{0};
+  std::vector<std::future<void>> readers;
+  for (int i = 0; i < 16; ++i) {
+    readers.push_back(std::async(std::launch::async, [&] {
+      auto b = joinSetup(key, frames, true);
+      verify(b == a, "equivalent simultaneous jobs share a calculation");
+      std::call_once(b->once, [&] { ++calls; b->blackBars = 3; });
+      verify(b->blackBars == 3, "all callers see the finished result");
+    }));
+  }
+  for (auto& reader : readers) reader.get();
+  verify(calls == 1, "setup ran once");
+  auto measurements = a->readings;
+  std::atomic<int> count{0};
+  auto measure = [&] {
+    SharedReadings::Result result;
+    result[0].value = ++count;
+    return result;
+  };
+  readers.clear();
+  for (int i = 0; i < 16; ++i) {
+    readers.push_back(std::async(std::launch::async, [&] {
+      verify(measurements->get(17, "version-a", measure)[0].value == 1, "same source image measured once");
+    }));
+  }
+  for (auto& reader : readers) reader.get();
+  verify(measurements->get(17, "version-b", measure)[0].value == 2, "changed source measured again");
+  verify(measurements->get(18, "version-b", measure)[0].value == 3, "other time measured again");
+  verify(measurements->get(17, nullptr, measure)[0].value == 4, "missing identifier bypasses cache");
+  verify(measurements->get(17, "", measure)[0].value == 5, "empty identifier bypasses cache");
+  try {
+    measurements->get(19, "unreadable", []() -> SharedReadings::Result { throw std::runtime_error("missing frame"); });
+    fail("failed measurement should propagate");
+  } catch (const std::runtime_error&) {}
+  verify(measurements->get(19, "unreadable", measure)[0].value == 6, "failed image read can be retried");
+  for (int i = -150; i <= 150; ++i) measurements->get(i, "sweep", measure);
+  verify(measurements->entries.size() <= 96, "measurement window stays bounded");
+  a.reset();
+  verify(lifetime.expired(), "reference frames released at end of calculation");
+}
+
+void testShiftStripes() {
+  // The in-place path reads every source row before writing. Use it as an
+  // independent two-pass reference for the streaming path, including aliases.
+  int cases = 0;
+  for (int w : {1, 3, 63, 128, 129, 515}) {
+    const int h = w < 64 ? 3 : 35;
+    for (int format : {0, 1, 2}) {
+      const int channels = format == 0 ? 3 : 4, pitch = w * channels + 7;
+      const bool coverage = format == 1;
+      std::vector<float> pixels(size_t(h) * pitch, -100.f);
+      for (int y = 0; y < h; ++y)
+        for (int j = 0; j < w * channels; ++j)
+          pixels[size_t(y) * pitch + j] = coverage && j % 4 == 3 ? 1.f :
+            float((j * 197 + y * 251) % 571 - 100) / 256;
+      for (int lobes : {2, 7, 32}) {
+        for (const auto& d : std::vector<std::array<double, 2>>{
+            {0., 0.}, {2., -1.}, {-1.25, 1.}, {-2., 0.875}, {1.875, -0.3},
+            {-0.45, -2.2}, {-double(w), 0.}, {double(w) + .75, 1.}, {1., -double(h)}}) {
+          for (bool opaque : {false, true}) {
+            std::vector<float> expected = pixels, result(pixels.size(), -100.f);
+            auto source = [&](int y) { return pixels.data() + size_t(h - y - 1) * pitch; };
+            auto alias = [&](int y) { return expected.data() + size_t(h - y - 1) * pitch; };
+            auto dest = [&](int y) { return result.data() + size_t(y) * pitch; };
+            gatelock::shiftInto(alias, alias, w, h, channels, 3, coverage, d[0], d[1], lobes, opaque);
+            gatelock::shiftInto(source, dest, w, h, channels, 3, coverage, d[0], d[1], lobes, opaque);
+            for (int y = 0; y < h; ++y) for (int j = 0; j < pitch; ++j) {
+              const float ref = j < w * channels ? alias(y)[j] : -100.f;
+              if (!(std::abs(dest(y)[j] - ref) < 2e-6f))
+                fail("stripe pixels or row padding, case " + std::to_string(cases));
+            }
+            ++cases;
+          }
+        }
+      }
+    }
+  }
+  verify(gatelock::activeWorkers.load() == 0, "worker slots returned");
+  std::cout << cases << " CPU shift comparisons passed\n";
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--self-test") {
+    testSetupJobs();
+    testShiftStripes();
+    std::cout << "Concurrent reference setup passed\n";
+    return 0;
+  }
   verify(argc == 8, "usage: host_test GateLock.ofx.txt source.f32 expected.f32 frames width height first_host_frame");
   const int n = std::stoi(argv[4]), w = std::stoi(argv[5]), h = std::stoi(argv[6]);
   const long first = std::stol(argv[7]);
@@ -173,6 +318,7 @@ int main(int argc, char** argv) {
   parameterSuite.paramDefine = paramDefine;
   parameterSuite.paramGetHandle = paramGetHandle;
   parameterSuite.paramGetValueAtTime = paramGetValueAtTime;
+  parameterSuite.paramSetValue = paramSetValue;
   effectSuite.getPropertySet = getPropertySet;
   effectSuite.getParamSet = getParamSet;
   effectSuite.clipDefine = clipDefine;
@@ -195,7 +341,8 @@ int main(int argc, char** argv) {
   pSetString(H(context), kOfxImageEffectPropContext, 0, kOfxImageEffectContextFilter);
   verify(plugin->mainEntry(kOfxActionDescribe, handle, nullptr, nullptr) == kOfxStatOK, "describe");
   verify(plugin->mainEntry(kOfxImageEffectActionDescribeInContext, handle, H(context), nullptr) == kOfxStatOK, "describe in context");
-  verify(effect.params.size() == 4, "four parameters");
+  for (const char* name : {"analysis", "matching", "offset", "lobes", "track", "strength"})
+    verify(effect.params.count(name) == 1, std::string("missing parameter: ") + name);
   effect.params["lobes"].integer = 32;
   verify(plugin->mainEntry(kOfxActionCreateInstance, handle, nullptr, nullptr) == kOfxStatOK, "create instance");
 

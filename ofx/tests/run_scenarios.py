@@ -89,6 +89,8 @@ def generate(root, large=False):
         records.append({'case': name, 'frames': n, 'shape': [w, h, c], 'expected_status': status})
 
     case('baseline_rgb')
+    case('optional_ui_hints')
+    (root/'optional_ui_hints'/'no_ui_hints').touch()
     rgba = np.concatenate([source, np.ones((*source.shape[:3], 1), np.float32)], -1)
     case('opaque_rgba', rgba, shifted(rgba, -moves))
     for name, depth, codes, sign in [('byte', 'OfxBitDepthByte', 255, 1),
@@ -131,6 +133,14 @@ def generate(root, large=False):
     hdr = source*8-1.2
     case('signed_hdr', hdr, shifted(hdr, -moves), mode=1)
     case('missing_path', want=source, text=None, warning=1)
+    # Resolve's Status line. Wide enough (480 pixels) not to count as a thumbnail.
+    side = 520 - source.shape[2]
+    wide = np.pad(source, ((0, 0), (0, 0), (0, side), (0, 0)), mode='edge')
+    n, h, w, _ = wide.shape
+    text = (f'gatelock-ofx 1\nsize {w} {h}\npolarity dark\ngate 0 0 {w} {h}\ncenters 0 {w} 0 {h}\nprobe_radius 8\nframes {n}\n'
+            + ''.join(f'{1001+i} {1001+i} 0 0 1 nan nan nan nan\n' for i in range(n)))
+    case('resolve_status', wide, wide, text, mode=1, empty=True, warning=1)
+    (root/'resolve_status'/'resolve_status').touch()
     # An empty tracking file now means live tracking; see the live_* cases.
     case('crlf_sidecar', text=analysis.replace('\n', '\r\n'))
     case('legacy_gatelock_sidecar', text=sidecar(source, moves, gate, header='gatelock-ofx 2'))
@@ -197,7 +207,6 @@ def generate(root, large=False):
         im[..., 3] = .3
         text = f'gatelock-ofx 1\nsize {w} {h}\npolarity dark\ngate 0 0 {w} {h}\ncenters 0 {w} 0 {h}\nprobe_radius 8\nframes 1\n1001 1001 .37 -.63 1 nan nan nan nan\n'
         case(f'geometry_gpu_{w}x{h}', im, shifted(im, [(0.37, -.63)]), text, mode=1, pad=13)
-    (root/'manifest.json').write_text(json.dumps(records, indent=2)+'\n')
     return records
 
 
@@ -215,12 +224,22 @@ def main():
     records = json.loads((out/'manifest.json').read_text()) if args.existing else generate(out, args.large)
     if not args.existing:
         # Live tracking: the plugin measures the weave itself (no analysis file).
-        for mode in ('edges', 'perforations'):
+        for mode in ('edges', 'perforations', 'edges-middle', 'perforations-middle', 'edges-saved'):
             for channels in ('rgb', 'rgba'):
                 name = f'live_{mode}_{channels}'
                 if not (out/name).exists():
                     subprocess.run([sys.executable, str(Path(__file__).with_name('make_live_case.py')), str(out/name), mode, channels], check=True, capture_output=True)
                 records.append({'case': name})
+        # Resolve Fusion reports kOfxImageEffectPropFrameRange with an exclusive upper bound.
+        for bounds in ('exclusive', 'fractional', 'fractional-exclusive'):
+            name = f'live_edges-middle-resolve-{bounds}_rgba'
+            if not (out/name).exists():
+                subprocess.run([sys.executable, str(Path(__file__).with_name('make_live_case.py')), str(out/name), 'edges-middle', 'rgba'], check=True, capture_output=True)
+            for flag in bounds.split('-'):
+                (out/name/f'{flag}_range').touch()
+            records.append({'case': name})
+        # Keep replays and GPU runs on the complete set, including live tracking.
+        (out/'manifest.json').write_text(json.dumps(records, indent=2)+'\n')
     if args.generate_only:
         print(f'Generated {len(records)} cases in {out}'); return
     arch = 'Win64' if sys.platform == 'win32' else 'MacOS' if sys.platform == 'darwin' else 'Linux-x86-64'
@@ -232,7 +251,7 @@ def main():
         if args.filter and args.filter not in name: continue
         if (out/name/'analysis2.txt').exists():
             (out/name/'analysis.txt').write_bytes((out/'baseline_rgb'/'analysis.txt').read_bytes())
-        env = {**os.environ, 'GATELOCK_OFX_LOG': str(out/name/'plugin.log')}
+        env = {**os.environ, 'FGS_OFX_LOG': str(out/name/'plugin.log')}
         start = time.monotonic()
         try:
             r = subprocess.run([str(host), str(binary), str(out/name)], capture_output=True, text=True, timeout=120, env=env)
@@ -245,6 +264,8 @@ def main():
         report = {'scope': 'compiled OFX contract host; not a native application', 'platform': sys.platform,
                   'plugin_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(), 'rows': rows}
         (out/'results.json').write_text(json.dumps(report, indent=2)+'\n')
+    if not rows:
+        p.error('No scenarios matched')
     print(f'{sum(r["passed"] for r in rows)}/{len(rows)} passed')
     return 0 if all(r['passed'] for r in rows) else 1
 

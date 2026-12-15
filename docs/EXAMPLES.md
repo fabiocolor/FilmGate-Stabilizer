@@ -5,10 +5,10 @@ with the plugin measuring the weave itself. The original and the stabilized
 version come from the same project: once with the plugin bypassed and once
 enabled.
 
-**How the results were measured.** On each clip we measured something the
-plugin did not use, so it could not simply agree with itself: the perforations
-when it followed the frame edges, the picture edge when it followed the
-perforations, or details in the scene. The number is how far that feature moves
+**How the results were measured.** Each comparison uses a feature outside
+the tracker's measurements. For example, clips tracked by frame edges use
+the perforations as a check. Other comparisons use the picture edge or
+details in the scene. The number is how far that feature moves
 between consecutive frames, at the 95th percentile, in pixels of the original
 scan. Lower is steadier. Where an earlier version of FilmGate (the command-line
 analyzer, set up by hand for that clip) was run on the same frames, its result

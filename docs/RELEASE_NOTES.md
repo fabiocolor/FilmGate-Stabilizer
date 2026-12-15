@@ -1,5 +1,32 @@
 # Release notes
 
+## 1.5.0
+
+Unreleased. See [Host compatibility](TESTED.md) for the checks completed so far.
+
+Start with the defaults. Check **Status** to see which edges or perforations FilmGate can follow.
+
+- **Track: Automatic** is the new default. It follows the perforations when it can read them, and otherwise the frame edges. When the picture moves up and down against steady perforations, it holds the picture by the frame lines or by its top and bottom edges.
+- **Reference: Automatic** starts from the middle of the clip, away from the splices at its ends, and checks that frame against others around it. Changing **Reference Frame** switches to **Choose Frame**.
+- **Warns about black bars.** Letterbox or pillarbox bars around the scan skew the detection. Crop them off before the plugin.
+- **Super 8.** The black lines above and below the picture are no longer taken for extra perforations.
+- **Thin frame lines** can help when other edges are missing. If the scan cuts off too much of the line, FilmGate may correct only one direction.
+- **Scanner borders.** A narrow strip of black padding can stay still while the film moves. The tracker now ignores that strip when looking for the moving frame edge.
+- **Resolve Fusion.** FilmGate checks where the clip ends so it can measure the last frame without requesting an extra sample beyond the clip.
+- **Custom Region** can follow one or two marks, even when part of a box extends past the scan during a shift. Place one box over a corner or use two widely spaced marks and enable **Correct Rotation** to hold a tilted scan level.
+- **Advanced** includes **Frame Line** for scans where only the upper or lower divider is clear.
+- **Soft or cropped borders.** Automatic checks several sides of a soft aperture and can follow a moving strip of film only a few pixels wide. Where both sides have a clear outer wall, FilmGate can hold the picture centre through a change in aperture width.
+- **Rendering.** FilmGate can reuse measurements across simultaneous renders of the same frames. CPU shifts use smaller working buffers and retain the default 32-lobe filter.
+
+### Opening a project saved in 1.4
+
+Saved tracking files and nonzero reference frame numbers still work. When
+**Reference Frame** was 0, the new **Automatic** setting can change the
+framing. To anchor the shot to its first frame, select **Reference → Choose
+Frame** and enter the first frame number. Check the edges before rendering.
+Updated live tracking can change individual corrections even with the same
+reference. Keep a copy of an approved render if you need an exact match.
+
 ## 1.4.0
 
 Add FilmGate to an overscanned clip and play it. The plugin now measures the weave from the frame edges. For a dark shot with visible sprocket holes, switch **Track** to **Perforations**. Increase **Search Range** for large jumps.

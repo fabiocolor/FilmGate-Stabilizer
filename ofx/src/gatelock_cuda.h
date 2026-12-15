@@ -2,7 +2,7 @@
 // run time (libcuda / nvcuda.dll) and runs the PTX kernels from gatelock_ptx.h: no CUDA toolkit
 // or runtime is needed, and without an NVIDIA driver the plugin simply renders on the CPU.
 #pragma once
-#include "gatelock_core.h"
+#include "gatelock_similarity.h"
 #include "gatelock_ptx.h"
 #include <map>
 #include <mutex>
@@ -119,7 +119,7 @@ struct ContextScope {
   }
 };
 
-struct Kernels { CUfunction h = nullptr, v = nullptr, init = nullptr; };
+struct Kernels { CUfunction h = nullptr, v = nullptr, init = nullptr, simY = nullptr, simX = nullptr; };
 inline Kernels kernels() {
   static std::mutex m;
   static std::map<CUcontext, Kernels> loaded;
@@ -134,6 +134,8 @@ inline Kernels kernels() {
   check(driver().ModuleGetFunction(&k.h, module, "gatelock_h"), "kernel gatelock_h");
   check(driver().ModuleGetFunction(&k.v, module, "gatelock_v"), "kernel gatelock_v");
   check(driver().ModuleGetFunction(&k.init,module,"gatelock_init_opaque"),"kernel opacity initialization");
+  check(driver().ModuleGetFunction(&k.simY, module, "fgs_similarity_y"), "kernel fgs_similarity_y");
+  check(driver().ModuleGetFunction(&k.simX, module, "fgs_similarity_x"), "kernel fgs_similarity_x");
   loaded[ctx] = k;
   return k;
 }
@@ -141,7 +143,7 @@ inline Kernels kernels() {
 struct TapBlock { float k[64]; };
 
 // src/dst: RGBA float device buffers, rows bottom-up, strides in bytes.
-inline void shift(const void* src, void* dst, int w, int h, int srcStride, int dstStride, double dx, double dy, int lobes, void* streamPtr, bool opaqueBorder = true) {
+inline void shift(const void* src, void* dst, int w, int h, int srcStride, int dstStride, double dx, double dy, int lobes, void* streamPtr, bool opaqueBorder = true, const Similarity* map = nullptr) {
   Driver& d = driver();
   ContextScope scope(src);
   const Kernels k = kernels();
@@ -153,14 +155,15 @@ inline void shift(const void* src, void* dst, int w, int h, int srcStride, int d
   std::copy(kx.begin(), kx.end(), tx.k);
   std::copy(ky.begin(), ky.end(), ty.k);
   CUdeviceptr mid = 0;
-  const size_t pixelBytes = size_t(w)*h*16;
-  const size_t bytes = pixelBytes+4;
+  const size_t pixelBytes = size_t(w + (map ? n : 0)) * h * 16;
+  const size_t tableBytes = map ? similarityTaps(L).size() * sizeof(float) : 0;
+  const size_t bytes = pixelBytes + tableBytes + sizeof(int);
   const bool async = d.MemAllocAsync && d.MemFreeAsync && d.MemAllocAsync(&mid, bytes, stream) == 0;
   if (!async) check(d.MemAlloc(&mid, bytes), "allocate");
   CUdeviceptr s = CUdeviceptr(src), o = CUdeviceptr(dst);
   int sStride = srcStride / 4, dStride = dstStride / 4;
   const unsigned threads = 256, blocks = unsigned((w + 255) / 256);
-  CUdeviceptr opacity = mid+pixelBytes;
+  CUdeviceptr opacity = mid + pixelBytes + tableBytes;
   void* initArgs[]={&opacity};
   int border=opaqueBorder ? 1 : 0;
   void* hArgs[] = {&s, &mid, &w, &h, &sStride, &tx, const_cast<int*>(&n), const_cast<int*>(&L), &opacity};
@@ -168,8 +171,31 @@ inline void shift(const void* src, void* dst, int w, int h, int srcStride, int d
   void* vArgs[] = {&mid, &o, &w, &h, &dStride, &ty, const_cast<int*>(&n), const_cast<int*>(&L), &ixv, &iyv, &opacity, &border};
   try {
     check(d.LaunchKernel(k.init,1,1,1,1,1,1,0,stream,initArgs,nullptr),"initialize opacity");
-    check(d.LaunchKernel(k.h, blocks, unsigned(h), 1, threads, 1, 1, 0, stream, hArgs, nullptr), "launch horizontal");
-    check(d.LaunchKernel(k.v, blocks, unsigned(h), 1, threads, 1, 1, 0, stream, vArgs, nullptr), "launch vertical");
+    if (map) {
+      // The tap table lives for the lifetime of the plugin. Upload it on the
+      // host's stream into this render's allocation, after the wider scratch rows.
+      CUdeviceptr table = mid + pixelBytes;
+      Memcpy2D c{};
+      c.srcMemoryType = kHost;
+      c.srcHost = similarityTaps(L).data();
+      c.dstMemoryType = kDevice;
+      c.dstDevice = table;
+      c.srcPitch = c.dstPitch = c.WidthInBytes = tableBytes;
+      c.Height = 1;
+      check(d.Memcpy2DAsync(&c, stream), "upload rotation taps");
+      struct Params {
+        int width, height, srcStride, dstStride, lobes, border, phases;
+        Similarity transform;
+      } params{w, h, sStride, dStride, L, border, kSimilarityPhases, *map};
+      static_assert(sizeof(Params) == 13 * 4, "CUDA rotation parameters");
+      void* yArgs[] = {&s, &mid, &params, &opacity, &table};
+      void* xArgs[] = {&mid, &o, &params, &opacity, &table};
+      check(d.LaunchKernel(k.simY, unsigned((w + n + 255) / 256), unsigned(h), 1, threads, 1, 1, 0, stream, yArgs, nullptr), "launch rotation Y");
+      check(d.LaunchKernel(k.simX, blocks, unsigned(h), 1, threads, 1, 1, 0, stream, xArgs, nullptr), "launch rotation X");
+    } else {
+      check(d.LaunchKernel(k.h, blocks, unsigned(h), 1, threads, 1, 1, 0, stream, hArgs, nullptr), "launch horizontal");
+      check(d.LaunchKernel(k.v, blocks, unsigned(h), 1, threads, 1, 1, 0, stream, vArgs, nullptr), "launch vertical");
+    }
   } catch (...) {
     if (async) d.MemFreeAsync(mid, stream); else { d.StreamSynchronize(stream); d.MemFree(mid); }
     throw;

@@ -47,6 +47,9 @@ int main(int argc, char** argv) {
   std::string field, depth;
   spec >> field >> depth;
   const bool dustBuster = std::filesystem::exists(root + "/dustbuster");
+  const bool resolveStatus = std::filesystem::exists(root + "/resolve_status");
+  const bool exclusiveRange = std::filesystem::exists(root + "/exclusive_range");
+  const bool fractionalRange = std::filesystem::exists(root + "/fractional_range");
   const bool packedWindow = std::filesystem::exists(root + "/packed_window");
   const int sampleBytes = dustBuster ? (depth == kOfxBitDepthShort ? 2 : 1) : 4;
   const double maxSample = sampleBytes == 1 ? 255.0 : 65535.0;
@@ -57,9 +60,17 @@ int main(int argc, char** argv) {
   auto expected = readRaw((root + "/expected.f32").c_str(), frameSize * n);
   propertySuite = {pSetPointer, pSetString, pSetDouble, pSetInt, nullptr, nullptr, pSetDoubleN, pSetIntN,
                    pGetPointer, pGetString, pGetDouble, pGetInt, nullptr, nullptr, pGetDoubleN, pGetIntN, nullptr, nullptr};
+  if (std::filesystem::exists(root + "/no_ui_hints")) {
+    propertySuite.propSetInt = [](OfxPropertySetHandle p, const char* name, int index, int value) -> OfxStatus {
+      if (!std::strcmp(name, kOfxParamPropGroupOpen) || !std::strcmp(name, kOfxParamPropStringFilePathExists))
+        return kOfxStatErrUnknown;
+      return pSetInt(p, name, index, value);
+    };
+  }
   parameterSuite.paramDefine = paramDefine;
   parameterSuite.paramGetHandle = paramGetHandle;
   parameterSuite.paramGetValueAtTime = paramGetValueAtTime;
+  parameterSuite.paramSetValue = paramSetValue;
   effectSuite.getPropertySet = getPropertySet;
   effectSuite.getParamSet = getParamSet;
   effectSuite.clipDefine = clipDefine;
@@ -79,9 +90,12 @@ int main(int argc, char** argv) {
 #endif
   verify(getter != nullptr, "load actual plugin binary");
   Props hostProps;
-  pSetString(H(hostProps), kOfxPropName, 0, dustBuster ? "Dustbuster" : "GateLock scenario contract host");
+  const char* hostLabel = dustBuster ? "Dustbuster" : (resolveStatus || exclusiveRange || fractionalRange) ? "DaVinciResolve" : "GateLock scenario contract host";
+  pSetString(H(hostProps), kOfxPropName, 0, hostLabel);
   OfxHost provider{H(hostProps), fetchSuite};
   OfxPlugin* plugin = getter(0);
+  verify(plugin && plugin->pluginVersionMajor == FGS_VERSION_MAJOR &&
+         plugin->pluginVersionMinor == FGS_VERSION_MINOR, "plugin version does not match the build");
   plugin->setHost(&provider);
   verify(plugin->mainEntry(kOfxActionLoad, nullptr, nullptr, nullptr) == kOfxStatOK, "load");
   Effect effect;
@@ -95,22 +109,58 @@ int main(int argc, char** argv) {
   }
   verify(plugin->mainEntry(kOfxImageEffectActionDescribeInContext, handle, H(context), nullptr) == kOfxStatOK, "context");
   verify(plugin->mainEntry(kOfxActionCreateInstance, handle, nullptr, nullptr) == kOfxStatOK, "create");
-  effect.params["analysis"].text = std::filesystem::exists(root + "/empty_path") ? "" : root + "/analysis.txt";
-  effect.params["matching"].integer = mode;
-  effect.params["offset"].integer = offset;
-  effect.params["lobes"].integer = lobes;
-  effect.params["opaque_border"].integer = std::filesystem::exists(root+"/transparent_border") ? 0 : 1;
-  // Live tracking: no analysis file; live.txt holds track, search (% of width), fill gaps and the
-  // largest allowed mean pixel error against the reference rendered with the true weave.
+  // A factory case starts with exactly the values advertised by the plugin.
+  // Any lines after the pixel tolerance are individual manual control changes.
   double liveTolerance = -1;
-  if (std::filesystem::exists(root + "/live.txt")) {
-    std::ifstream live(root + "/live.txt");
-    live >> effect.params["track"].integer >> effect.params["search"].real >> effect.params["fill_gaps"].integer >> liveTolerance;
-    effect.params["analysis"].text = "";
-    effect.params["strength"].real = 1.0;
-    effect.params["axes"].integer = 0;
-    effect.params["perf_side"].integer = 0;
-    for (const char* k : {"edge_left", "edge_right", "edge_top", "edge_bottom"}) effect.params[k].integer = 1;
+  std::ifstream controls(root + "/controls.txt");
+  if (controls) {
+    for (auto& entry : effect.params) {
+      auto& p = entry.second;
+      if (p.props.ints.count(kOfxParamPropDefault)) p.integer = p.props.ints.at(kOfxParamPropDefault).at(0);
+      if (p.props.doubles.count(kOfxParamPropDefault)) p.real = p.props.doubles.at(kOfxParamPropDefault).at(0);
+      if (p.props.strings.count(kOfxParamPropDefault)) p.text = p.props.strings.at(kOfxParamPropDefault).at(0);
+    }
+    verify(effect.params.at("track").integer == 2 && effect.params.at("reference_mode").integer == 0 &&
+           effect.params.at("perf_side").integer == 2 && effect.params.at("axes").integer == 0 &&
+           effect.params.at("correct_rotation").integer == 0 && effect.params.at("search").real == 2.5 &&
+           effect.params.at("strength").real == 1.0 && effect.params.at("lobes").integer == 32,
+           "unexpected factory defaults");
+    verify(bool(controls >> liveTolerance) && liveTolerance >= 0, "missing pixel tolerance");
+    std::string key;
+    while (controls >> key) {
+      auto& p = effect.params.at(key);
+      if (p.isDouble) controls >> p.real;
+      else controls >> p.integer;
+      verify(bool(controls), "invalid manual control " + key);
+    }
+  } else {
+    effect.params["analysis"].text = std::filesystem::exists(root + "/empty_path") ? "" : root + "/analysis.txt";
+    effect.params["matching"].integer = mode;
+    effect.params["offset"].integer = offset;
+    effect.params["lobes"].integer = lobes;
+    effect.params["opaque_border"].integer = std::filesystem::exists(root+"/transparent_border") ? 0 : 1;
+    if (resolveStatus) {
+      effect.params["track"].integer = 1;
+      effect.params["perf_side"].integer = 1;
+    }
+    // Live tracking: no analysis file; live.txt holds track, search (% of width), fill gaps and the
+    // largest allowed mean pixel error against the reference rendered with the true weave.
+    if (std::filesystem::exists(root + "/live.txt")) {
+      std::ifstream live(root + "/live.txt");
+      live >> effect.params["track"].integer >> effect.params["search"].real >> effect.params["fill_gaps"].integer >> liveTolerance;
+      effect.params["analysis"].text = "";
+      effect.params["strength"].real = 1.0;
+      effect.params["axes"].integer = 0;
+      effect.params["perf_side"].integer = 0;
+      for (const char* k : {"edge_left", "edge_right", "edge_top", "edge_bottom"}) effect.params[k].integer = 1;
+      int side = 0;  // optional: perforation side (0 left, 1 right, 2 automatic)
+      if (live >> side) effect.params["perf_side"].integer = side;
+      int referenceMode = 1;  // optional: 0 automatic (the middle of the clip), 1 the Reference Frame
+      live >> referenceMode;
+      effect.params["reference_mode"].integer = live ? referenceMode : 1;
+      int reference = 0;  // optional: the Reference Frame
+      if (live >> reference) effect.params["reference"].integer = reference;
+    }
   }
   const int pitch = w * c + padding;
   auto transfer = [&](TestImage* im, bool upload) {
@@ -185,6 +235,8 @@ int main(int argc, char** argv) {
     }
   }
   double range[] = {*std::min_element(times.begin(), times.end()), *std::max_element(times.begin(), times.end())};
+  if (exclusiveRange) range[1] += 1.0;
+  if (fractionalRange) { range[0] += 0.2; range[1] -= 0.2; }
   pSetDoubleN(H(effect.source.props), kOfxImageEffectPropFrameRange, 2, range);
   Effect inner;
   auto innerHandle = reinterpret_cast<OfxImageEffectHandle>(&inner);
@@ -259,10 +311,14 @@ int main(int argc, char** argv) {
       // Simulate Nuke: an undeclared temporal fetch returns the current frame.
       std::map<long, TestImage*> saved;
       if (declared) {
-        double r[2] = {times[i], times[i]};
-        pGetDoubleN(H(needed), "OfxImageClipPropFrameRange_Source", 2, r);
-        for (auto& kv : effect.source.frames)
-          if (kv.first < r[0] || kv.first > r[1]) { saved[kv.first] = kv.second; kv.second = effect.source.frames[renderingTime]; }
+        const auto& ranges = needed.doubles["OfxImageClipPropFrameRange_Source"];
+        verify(!ranges.empty() && ranges.size() % 2 == 0, "missing time range pairs");
+        for (auto& kv : effect.source.frames) {
+          bool available = false;
+          for (size_t j = 0; j < ranges.size(); j += 2)
+            available |= kv.first >= ranges[j] && kv.first <= ranges[j + 1];
+          if (!available) { saved[kv.first] = kv.second; kv.second = effect.source.frames[renderingTime]; }
+        }
       }
       auto status = plugin->mainEntry(kOfxImageEffectActionRender, handle, H(args), nullptr);
       for (auto& kv : saved) effect.source.frames[kv.first] = kv.second;
@@ -309,7 +365,7 @@ int main(int argc, char** argv) {
         // Live measurement is subpixel, not exact: judge the mean error inside the picture.
         const double mean = sumError / (double(w) * h * c);
         if (mean > liveTolerance) std::cout << "frame " << i << " mean error " << mean << "\n";
-        worst = std::max(worst, mean > liveTolerance ? 1.0 : 0.0);
+        worst = std::max(worst, mean);
       } else if (warningWant == -2 && !persistent.empty() && identityError == 0) ++bypassed;
       else worst = std::max(worst, frameError);
       for (size_t j = 0; j < im->packed.size(); ++j) {
@@ -328,6 +384,24 @@ int main(int argc, char** argv) {
       for (auto& t : pool) t.join();
     } else for (int i = 0; i < n; ++i) renderOne(i);
   }
+  if (resolveStatus && argc == 3) {
+    auto shows = [&](const char* text) { return effect.params.at("status").text == text; };
+    verify(shows("No perforations found (right)"), "Resolve Status reports the missing right perforations");
+    effect.params["analysis"].text = root + "/analysis.txt";
+    Props changed;
+    pSetString(H(changed), kOfxPropType, 0, kOfxTypeParameter);
+    pSetString(H(changed), kOfxPropName, 0, "analysis");
+    plugin->mainEntry(kOfxActionInstanceChanged, handle, H(changed), nullptr);
+    Props args;
+    renderingTime = std::lround(times.front());
+    pSetDouble(H(args), kOfxPropTime, 0, times.front());
+    pSetInt(H(args), kOfxImageEffectPropThumbnailRender, 0, 1);
+    verify(plugin->mainEntry(kOfxImageEffectActionRender, handle, H(args), nullptr) == kOfxStatOK, "render valid thumbnail");
+    verify(shows("No perforations found (right)"), "a thumbnail leaves the Status line alone");
+    pSetInt(H(args), kOfxImageEffectPropThumbnailRender, 0, 0);
+    verify(plugin->mainEntry(kOfxImageEffectActionRender, handle, H(args), nullptr) == kOfxStatOK, "render valid viewer frame");
+    verify(shows("Using the tracking file"), "a viewer render updates the Status line");
+  }
   verify(plugin->mainEntry(kOfxActionDestroyInstance, handle, nullptr, nullptr) == kOfxStatOK, "destroy");
   beforeImage = {};
   if(nested) verify(plugin->mainEntry(kOfxActionDestroyInstance,innerHandle,nullptr,nullptr)==kOfxStatOK,"inner destroy");
@@ -336,8 +410,9 @@ int main(int argc, char** argv) {
   for (auto& kv : inner.output.frames) delete kv.second;
   for (auto& kv : effect.source.frames) delete kv.second;
   for (auto& kv : effect.output.frames) delete kv.second;
-  std::cout << "max_error=" << worst << " warnings=" << warnings << " bypassed=" << bypassed << " total=" << n*repeats << " fetched=" << fetched << " released=" << released << "\n";
-  verify(worst < (dustBuster ? 1.01 / maxSample : 3e-5), "output differs from independent Python reference");
+  std::cout << (liveTolerance >= 0 ? "max_frame_mean_error=" : "max_error=") << worst << " warnings=" << warnings << " bypassed=" << bypassed << " total=" << n*repeats << " fetched=" << fetched << " released=" << released << "\n";
+  verify(liveTolerance >= 0 ? worst <= liveTolerance : worst < (dustBuster ? 1.01 / maxSample : 3e-5),
+         "output differs from independent Python reference");
   if (warningWant >= 0) verify((warningWant == 0 && warnings == 0) || (warningWant == 1 && warnings == n*repeats), "unexpected warning count");
   return 0;
 }

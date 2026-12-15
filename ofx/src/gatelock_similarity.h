@@ -20,6 +20,21 @@ struct Similarity {
     yy = float(u+v*v/u);
     yOffset = float(d-v*c/u);
   }
+  // Rigid shift (dx, dy) + rotation correction `theta` (radians, positive CCW) about pivot (px, py).
+  static Similarity fromShiftRotation(double dx, double dy, double theta, double px, double py) {
+    Similarity s;
+    const double u = std::cos(theta), v = -std::sin(theta);
+    const double c = (1 - u) * px + v * py - dx, d = (1 - u) * py - v * px - dy;
+    s.xx = float(u);
+    s.xy = float(-v);
+    s.xOffset = float(c);
+    s.yx = float(v / u);
+    s.yy = float(u + v * v / u);
+    s.yOffset = float(d - v * c / u);
+    return s;
+  }
+private:
+  Similarity() = default;
 };
 
 constexpr int kSimilarityPhases = 2048;
