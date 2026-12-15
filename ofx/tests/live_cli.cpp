@@ -1,22 +1,33 @@
 // Runs the plugin's live tracking (fgs_live.h) on decoded frames, the way the plugin does.
-//   ffmpeg -i clip.mov -f rawvideo -pix_fmt grayf32le - | live_cli W H N edges|perf left|right REF SEARCH_PCT [FILL]
+//   ffmpeg -i clip.mov -f rawvideo -pix_fmt grayf32le - | live_cli W H N edges|perf|auto left|right|auto REF|auto SEARCH_PCT [FILL]
 // Prints one line per frame: index, horizontal and vertical correction (right, down, px), or nan.
 #include "fgs_live.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 int main(int argc, char** argv) {
-  if (argc < 8) { std::fprintf(stderr, "usage: live_cli W H N edges|perf|auto left|right|auto REF SEARCH_PCT [FILL]\n"); return 2; }
+  if (argc < 8) { std::fprintf(stderr, "usage: live_cli W H N edges|perf|auto left|right|auto REF|auto SEARCH_PCT [FILL]\n"); return 2; }
   const int w = std::atoi(argv[1]), h = std::atoi(argv[2]), n = std::atoi(argv[3]);
   const std::string trackArg = argv[4], sideArg = argv[5];
   const int track = trackArg == "perf" ? fgs::kTrackPerforations : trackArg == "auto" ? fgs::kTrackAutomatic : fgs::kTrackEdges;
   const int sideIn = sideArg == "right" ? fgs::kRight : sideArg == "auto" ? 2 : fgs::kLeft;
-  const int ref = std::atoi(argv[6]);
+  const bool automaticReference = std::string(argv[6]) == "auto";
+  const int ref = automaticReference ? (n > 0 ? (n - 1) / 2 : 0) : std::atoi(argv[6]);
   const double pct = std::atof(argv[7]);
   const int fill = argc > 8 ? std::atoi(argv[8]) : 3;
   const bool autoAxes = argc > 9 ? std::atoi(argv[9]) != 0 : false;
+  if (w < 1 || h < 1 || n < 1 || ref < 0 || ref >= n || !std::isfinite(pct) || pct < 0.1 || pct > 15 ||
+      fill < 0 || fill > 12 || (trackArg != "edges" && trackArg != "perf" && trackArg != "auto") ||
+      (sideArg != "left" && sideArg != "right" && sideArg != "auto")) return 2;
+#ifdef _WIN32
+  if (_setmode(_fileno(stdin), _O_BINARY) == -1) return 1;
+#endif
   const int radius = std::max(4, int(std::lround(w * pct / 100.0)));
   // Frames as sent (perforations) and on the perceptual scale (frame edges), as the plugin does.
   std::vector<fgs::Gray> frames, edgeFrames;
@@ -27,15 +38,21 @@ int main(int argc, char** argv) {
     edgeFrames[size_t(i)] = frames[size_t(i)];
     for (float& v : edgeFrames[size_t(i)].v) v = fgs::perceptual(v);
   }
-  // Same samples as the plugin: the reference and up to four frames near it.
-  std::vector<const fgs::Gray*> samples{&frames[size_t(ref)]}, edgeSamples{&edgeFrames[size_t(ref)]};
-  for (int d : {-12, 12, -30, 30, -48, 48}) {
-    if (ref + d < 0 || ref + d >= n || samples.size() == 5) continue;
-    samples.push_back(&frames[size_t(ref + d)]);
-    edgeSamples.push_back(&edgeFrames[size_t(ref + d)]);
+  std::vector<long> times = automaticReference ? fgs::automaticSampleTimes(0, n - 1) : std::vector<long>{ref};
+  if (!automaticReference) {
+    for (int d : {-12, 12, -30, 30, -48, 48}) {
+      if (ref + d < 0 || ref + d >= n || times.size() == 5) continue;
+      times.push_back(ref + d);
+    }
+  }
+  std::vector<const fgs::Gray*> samples, edgeSamples;
+  for (const auto t : times) {
+    samples.push_back(&frames[size_t(t)]);
+    edgeSamples.push_back(&edgeFrames[size_t(t)]);
   }
   const bool use[4] = {true, true, true, true};
-  const fgs::Setup st = fgs::setupTracking(samples, edgeSamples, track, sideIn, use, radius);
+  const auto st = automaticReference ? fgs::setupAutomatic(samples, edgeSamples, track, sideIn, use, radius)
+                                     : fgs::setupTracking(samples, edgeSamples, track, sideIn, use, radius);
   std::fprintf(stderr, "black bars %d\n", fgs::blackBars(samples));
   const fgs::Geometry& geo = st.geometry;
   const bool perf = st.track == fgs::kTrackPerforations;
@@ -45,7 +62,7 @@ int main(int argc, char** argv) {
                st.automatic ? " (automatic)" : "", st.cover[0], st.cover[1]);
   if (perf) std::fprintf(stderr, "perforations %s, hole columns %d-%d, pitch %d, search %d/%d px\n", st.strip.found ? "found" : "NOT found", st.strip.hole0, st.strip.hole1, st.strip.pitch, st.strip.radius, st.strip.radiusX);
   std::fprintf(stderr, "wider search for lost frames: %d px\n", st.wideRadius);
-  if (st.profileSample > 0) std::fprintf(stderr, "reference frame is a splice or leader frame: profiles from sample frame %d\n", st.profileSample);
+  if (st.profileSample > 0) std::fprintf(stderr, "profiles from frame %ld\n", times.at(size_t(st.profileSample)));
   if (st.lines.found) std::fprintf(stderr, "frame lines %.1f %.1f (%s), followed vertically\n", st.lines.center[0], st.lines.center[1], st.lines.dark ? "dark" : "light");
   for (int a = 0; a < 2; ++a)
     if (st.frameMoves[a]) std::fprintf(stderr, "%s: frame moves against the perforations; %s\n", a ? "vertical" : "horizontal", st.edgeAxis[a] ? "following the frame edges" : "suggest Track: Frame Edges");
@@ -55,7 +72,7 @@ int main(int argc, char** argv) {
     const auto r = fgs::readFrame(frames[size_t(i)], edgeFrames[size_t(i)], st, use, radius);
     cx[size_t(i)] = r[0].value; cy[size_t(i)] = r[1].value; rx.push_back(r[0]); ry.push_back(r[1]);
   }
-  // Auto: decide each axis from the first 24 frames after the reference, as the plugin does.
+  // Optional motion diagnostic for the first 24 frames after the reference.
   bool keep[2] = {st.trusted[0], st.trusted[1]};
   for (int a = 0; a < 2; ++a) if (!keep[a]) std::fprintf(stderr, "%s: nothing reliable to follow, left as it is\n", a ? "vertical" : "horizontal");
   if (autoAxes) {

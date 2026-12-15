@@ -8,9 +8,13 @@ Free, open-source OFX plugin that removes gate weave from overscanned film, for
 DaVinci Resolve, Nuke, Natron, DustBuster+ and other OFX hosts. Built for
 archives, educators and small restoration projects.
 
+**1.5.0 is a release candidate.** The [latest published release](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest)
+has its own downloads. The instructions below describe the 1.5 source tree.
+
 ![FilmGate Stabilizer 1.4 in DaVinci Resolve](assets/documentation/demo-1.4.webp)
 
-[Full-quality MP4 (1080p, 70 s)](assets/documentation/demo-1.4.mp4): Edit, Color and Fusion pages in DaVinci Resolve, then three reels before and after.
+[Watch the 1.4 demo in Resolve (1080p, 70 s)](assets/documentation/demo-1.4.mp4).
+It covers Edit, Color and Fusion, followed by three before-and-after comparisons.
 
 FilmGate follows the sprocket holes, frame lines or edges of the exposed
 picture. This keeps intentional camera movement in the shot. By default it
@@ -31,6 +35,9 @@ One effect does everything, with no separate analysis pass needed:
   ignores digital borders and picture movement.
 - **Perforations:** finds the repeating sprocket-hole strip and ignores optical
   soundtracks and plain margins.
+- **Custom Region** follows one or two features that you position on the scan.
+  Use **Correct Rotation** when the gate rocks, or select a single **Frame
+  Line** if one of the dividers is damaged.
 - **Continuity and gap filling:** checks every frame against its neighbours to
   reject single-edge misreads while keeping real slips at splices, and bridges
   short unreadable gaps.
@@ -42,6 +49,10 @@ One effect does everything, with no separate analysis pass needed:
   16-bit images in DustBuster+.
 - **Optional tracking files:** existing projects and tricky reels can still use
   tracking files written by the included [command-line analyzer](docs/ANALYZER.md).
+- **Headless command line:** `fgs_cli` runs the plugin's own tracking and shift
+  on DPX and OpenEXR sequences or single frames without an OFX host, with every
+  plugin control as a flag and a JSON summary for batch work
+  ([docs/CLI.md](docs/CLI.md)).
 
 ## What it does
 
@@ -195,12 +206,28 @@ The plugin writes a diagnostic log (edges found, per-frame shifts, GPU path,
 errors). Its location is in the [user guide](docs/USER_GUIDE.md#plugin-log).
 Please attach it when reporting a problem.
 
+## Headless command line
+
+`fgs_cli` stabilizes DPX and OpenEXR frames without an OFX host. It shares the
+plugin’s tracking and resampling code. The [parity tests](docs/CLI_PARITY.md)
+compare the resulting files with CPU renders from the compiled plugin.
+
+```sh
+fgs_cli /scans/reel1/reel1.%07d.dpx -o /renders/reel1_fgs --frames 1001-1100
+```
+
+Neighbouring frames are read for tracking, only the target frames are written,
+the input folder is never written to, and a JSON summary (settings, per-frame
+corrections, timings, warnings) goes to stdout. See [docs/CLI.md](docs/CLI.md).
+
 ## Build from source
 
 ```sh
 cmake -S ofx -B ofx/build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build ofx/build/native --config Release --parallel
 ```
+
+This also builds `fgs_cli` when zlib is found.
 
 Platform options (macOS universal builds, Windows NSIS, Linux glibc 2.28
 packaging and test suites) are in [docs/BUILD.md](docs/BUILD.md). There is no
@@ -212,7 +239,7 @@ FilmGate Stabilizer is free and open source. You can support development on
 [Ko-fi](https://ko-fi.com/fabiocolor), report a bug or contribute a fix.
 
 - Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
-- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Release notes](docs/RELEASE_NOTES.md)
+- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Headless CLI](docs/CLI.md) · [Release notes](docs/RELEASE_NOTES.md)
 
 If you report a compatibility issue, include the host version, operating system,
 GPU and scan dimensions.

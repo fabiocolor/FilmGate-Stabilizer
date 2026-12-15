@@ -18,6 +18,12 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 - **Soft or cropped borders.** Automatic checks several sides of a soft aperture and can follow a moving strip of film only a few pixels wide. Where both sides have a clear outer wall, FilmGate can hold the picture centre through a change in aperture width.
 - **Rendering.** FilmGate can reuse measurements across simultaneous renders of the same frames. CPU shifts use smaller working buffers and retain the default 32-lobe filter.
 
+### Batch rendering
+
+The optional [`fgs_cli`](CLI.md) tool applies the live controls to DPX and
+OpenEXR sequences. Use `--dry-run` to check the clip range and output plan.
+You can also save a track and apply it by frame number in an OFX host.
+
 ### Opening a project saved in 1.4
 
 Saved tracking files and nonzero reference frame numbers still work. When
