@@ -25,6 +25,11 @@ Fixed
 - A false reading of partly cut-off perforations or frame lines is rejected.
 - A large vertical slip could cause a sideways jump. When both rows of
   perforations agree on the new position, FilmGate uses it on both axes.
+- On tilted film, sideways weave could look like a vertical jump. FilmGate
+  now measures each row at its own height and follows the same section of
+  the frame line as the film moves.
+- If a splice hides a row, Automatic can recover the horizontal position
+  from two picture edges that have moved with the perforations.
 - A sharp tear in a partly visible perforation could pull the picture
   sideways. Automatic also checks the picture edges when the margins
   and frame lines are clear.

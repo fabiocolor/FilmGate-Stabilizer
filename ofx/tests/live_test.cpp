@@ -303,6 +303,82 @@ static void pairedHoleAlignment() {
   expect(result[0].value == -9, "keep a reliable normal alignment", result[0].value, -9);
 }
 
+// A nearby picture edge can cap the single-row search on both sides.
+// Two rows can verify a larger movement, even on a tilted frame.
+static void pairedWallSearch() {
+  constexpr int w = 420, h = 300, radius = 16;
+  auto scan = [&](int dx, int leftY, int rightY) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.assign(w * h, 0.25f);
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const int u = x - dx;
+        const bool left = u < w / 2;
+        const int phase = (y - (left ? leftY : rightY) + 60) % 60;
+        const int col = left ? u : w - 1 - u;
+        if (col < 64)
+          g.v[size_t(y) * w + x] = col >= 20 && col < 44 && phase >= 12 && phase < 32 ? 0.95f : 0.55f;
+      }
+    }
+    return g;
+  };
+  const auto ref = scan(0, 0, 0);
+  fgs::Geometry geo;
+  geo.found[0] = geo.found[1] = true;
+  geo.center[0] = 64; geo.center[1] = w - 64;
+  auto strip = [&](int side) {
+    fgs::Strip s;
+    s.found = true; s.pitch = 60; s.radius = s.radiusX = radius;
+    s.hole0 = side == fgs::kLeft ? 20 : w - 44;
+    s.hole1 = s.hole0 + 24;
+    s.y0 = radius; s.y1 = h - radius;
+    s.rows = fgs::rowProfile(ref, s.hole0, s.hole1, 0, h);
+    fgs::buildHolePatches(s, ref, geo, side, radius);
+    expect(s.holePatches.size() >= 2 && s.patchRx < 13, "limited wall search", s.patchRx, 10);
+    return s;
+  };
+  auto left = strip(fgs::kLeft), right = strip(fgs::kRight);
+  fgs::allowPairedWallSearch(left, right, w);
+  for (int dx : {-13, 13}) {
+    const auto g = scan(dx, 5, -4);
+    const auto r = fgs::readStrips(g, left, right, radius);
+    expect(r[0].pairedPerforations && std::abs(r[0].value + dx) < 0.1,
+           "match the two rows at their own heights", r[0].value, -dx);
+    const auto& single = dx > 0 ? left : right;
+    const auto one = fgs::readStrip(g, single, radius);
+    expect(!one[0].supported(), "one row keeps its aperture limit", one[0].value, 0);
+  }
+}
+
+static void missingWallChecks() {
+  fgs::Setup st;
+  st.geometry.width = 800;
+  fgs::Reading holes, edges;
+  edges.value = edges.a = edges.b = 15;
+  auto rejected = [&](const char* label) {
+    auto x = holes;
+    fgs::recoverHoleWall(st, x, edges);
+    expect(!std::isfinite(x.value), label, x.value, 0);
+  };
+  rejected("unverified aperture");
+  st.edgesFollowHoles = true;
+  edges.b = fgs::kNaN;
+  rejected("lone side of an aperture");
+  edges.b = 13;
+  rejected("changing aperture width");
+  edges.b = 15; edges.wide = true;
+  rejected("distant aperture");
+  edges.wide = false; holes.disagree = true;
+  rejected("conflicting hole walls");
+  holes.disagree = false;
+  fgs::recoverHoleWall(st, holes, edges);
+  expect(holes.value == 15, "both aperture edges recover a missing row", holes.value, 15);
+  edges.value = edges.a = edges.b = -9;
+  fgs::recoverHoleWall(st, holes, edges);
+  expect(holes.value == 15, "keep a measured wall", holes.value, 15);
+}
+
 static void pairedPerforationWallLoss() {
   const int w = 420, h = 300, radius = 16;
   constexpr double dx = 4, dy = -3;
@@ -1034,6 +1110,8 @@ int main() {
   lineSpacing();
   preferVerifiedPictureEdge();
   pairedHoleAlignment();
+  pairedWallSearch();
+  missingWallChecks();
   pairedPerforationWallLoss();
   run("dark surround", false, false);
   run("bright surround", true, false);

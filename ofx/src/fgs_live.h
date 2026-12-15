@@ -1067,6 +1067,7 @@ struct HolePatch {
   int tx0 = 0, tx1 = 0;           // template columns around the hole wall(s)
   std::vector<float> patch;       // zero-mean reference pixels
   double norm2 = 0;               // sum of squared values in `patch`
+  double sum = 0;                 // residual after rounding to float
 };
 
 // A severely shrunken print can show only two large holes on each side.
@@ -1441,6 +1442,9 @@ inline double bestShift(const std::vector<double>& ref, const std::vector<double
     if (score[size_t(s)] > score[size_t(best)]) best = s;
   if (quality) *quality = score[size_t(best)];
   if (best == 0 || best == 2 * radius || score[size_t(best)] < 0.5) return kNaN;
+  // At an exact match an asymmetric neighbour (such as the end of a
+  // clipped hole) can only bias the subpixel fit away from the peak.
+  if (score[size_t(best)] >= 1.0 - 1e-12) return double(radius - best);
   const double a = score[size_t(best - 1)], b = score[size_t(best)], c = score[size_t(best + 1)];
   const double curve = a - 2 * b + c;
   const double frac = curve < 0 ? (a - c) / (2 * curve) : 0.0;
@@ -1591,6 +1595,7 @@ void buildHolePatches(Strip& s, const G& ref, const Geometry& geo, int side, int
       for (int x = tx0; x < tx1; ++x) {
         const float d = float(ref.at(x, y) - mean);
         hp.patch.push_back(d);
+        hp.sum += d;
         n2 += double(d) * d;
       }
     if (n2 <= 1e-9) continue;
@@ -1617,32 +1622,50 @@ void buildHolePatches(Strip& s, const G& ref, const Geometry& geo, int side, int
   }
 }
 
+// A nearby aperture limits the search on a single row. With matching rows
+// on both sides we can look farther and check any inward match against
+// the other row. Keep the smaller radius for single-row measurements.
+inline void allowPairedWallSearch(Strip& a, Strip& b, int width) {
+  if (a.holePatches.size() < 2 || b.holePatches.size() < 2) return;
+  for (Strip* s : {&a, &b}) {
+    const auto& p = s->holePatches.front();
+    const int radius = std::min({s->radiusX, std::max(16, int(0.025 * width)), p.tx0, width - p.tx1});
+    if (radius > s->patchRx) {
+      s->wallX0 = p.tx0 - radius;
+      s->wallX1 = p.tx1 + radius;
+    }
+  }
+}
+
+using WallMatches = std::vector<std::pair<double, double>>;
+
 // Per-hole 2-D horizontal displacement (current relative to reference, +right) after shifting
 // vertically by `dyShift`. Returns (dx, y_mid) for every hole that matches clearly.
 template <class G>
-std::vector<std::pair<double, double>> measureHolePatchesX(const G& g, const Strip& s, double dyShift) {
-  std::vector<std::pair<double, double>> out;
+WallMatches measureHolePatchesX(const G& g, const Strip& s, double dyShift, bool paired = false) {
+  WallMatches out;
   if (!std::isfinite(dyShift) || s.holePatches.empty() || s.patchRx < 2) return out;
   const int iy = int(std::lround(dyShift));
-  const int rx = s.patchRx;
+  const int rx = paired ? s.holePatches.front().tx0 - s.wallX0 : s.patchRx;
   std::vector<double> score(size_t(2 * rx + 1), -2.0);
   for (const HolePatch& hp : s.holePatches) {
     if (hp.y0 + iy < g.y0 || hp.y1 + iy > g.y0 + g.height || hp.tx0 - rx < g.x0 || hp.tx1 + rx > g.x0 + g.width) continue;
     const int nPix = int(hp.patch.size());
     std::fill(score.begin(), score.end(), -2.0);
     for (int sh = -rx; sh <= rx; ++sh) {
-      double cm = 0;
-      for (int y = hp.y0; y < hp.y1; y += hp.ystep)
-        for (int x = hp.tx0; x < hp.tx1; ++x) cm += g.at(x + sh, y + iy);
-      cm /= double(nPix);
-      double cv = 0, cov = 0;
+      // Accumulate the three terms of centred correlation in one pass.
+      double sum = 0, squares = 0, product = 0;
       size_t idx = 0;
       for (int y = hp.y0; y < hp.y1; y += hp.ystep)
         for (int x = hp.tx0; x < hp.tx1; ++x, ++idx) {
-          const double v = g.at(x + sh, y + iy) - cm;
-          cv += v * v;
-          cov += v * double(hp.patch[idx]);
+          const double v = g.at(x + sh, y + iy);
+          sum += v;
+          squares += v * v;
+          product += v * hp.patch[idx];
         }
+      const double mean = sum / nPix;
+      const double cv = squares - mean * sum;
+      const double cov = product - mean * hp.sum;
       if (cv > 1e-12) score[size_t(sh + rx)] = cov / std::sqrt(cv * hp.norm2);
     }
     int best = 0;
@@ -2272,7 +2295,7 @@ inline double croppedShift(const Strip& s, const CroppedGate& gate, int width, d
 }
 
 template <class G>
-std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
+std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius, WallMatches* walls = nullptr) {
   std::array<Reading, 2> r;
   if (!s.found) return r;
   if (s.pair[0].width) {
@@ -2300,11 +2323,15 @@ std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
   }
   if (s.radius > 0) radius = s.radius;
   const int rx = s.radiusX > 0 ? s.radiusX : radius;
-  const auto m = measureStrip(g, s, radius);
-  r[0].value = -m[0];
-  r[1].value = -m[1];
+  // Check both halves before looking for the individual walls.
+  // The vertical shift can be invalidated by a splice in either half.
+  const auto rows = rowProfile(g, s.hole0, s.hole1, s.y0, s.y1);
+  r[1].value = -bestShift(s.rows, rows, radius);
+  if (s.holePatches.empty())
+    r[0].value = -stripShiftX(g, s, s.holeCols, s.cols, s.y0, s.y1, rx);
   const int ym = (s.y0 + s.y1) / 2;
-  const auto upper = rowProfile(g, s.hole0, s.hole1, s.y0, ym), lower = rowProfile(g, s.hole0, s.hole1, ym, s.y1);
+  const auto mid = rows.begin() + (ym - s.y0);
+  const std::vector<double> upper(rows.begin(), mid), lower(mid, rows.end());
   const std::vector<double> refUpper(s.rows.begin(), s.rows.begin() + (ym - s.y0) + 2 * radius);
   const std::vector<double> refLower(s.rows.begin() + (ym - s.y0), s.rows.end());
   r[1].a = -bestShift(refUpper, upper, radius);
@@ -2329,7 +2356,7 @@ std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
   if (!s.holePatches.empty()) {
     r[0].value = kNaN;
     if (std::isfinite(r[1].value) && !r[1].disagree) {
-      const auto hs = measureHolePatchesX(g, s, -r[1].value);
+      auto hs = measureHolePatchesX(g, s, -r[1].value, walls && r[1].supported());
       if (!hs.empty()) {
         std::vector<double> all, up, lo;
         for (auto [dx, ymid] : hs) {
@@ -2340,6 +2367,7 @@ std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
         r[0].value = median(all);
         if (!up.empty()) r[0].a = median(up);
         if (!lo.empty()) r[0].b = median(lo);
+        if (walls) *walls = std::move(hs);
       }
     }
   } else {
@@ -2363,12 +2391,14 @@ std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
 // tracking (robust against tears on one side) and falls back to the other side vertically on splices.
 template <class G>
 std::array<Reading, 2> readStrips(const G& g, const Strip& primary, const Strip& other, int radius) {
-  auto r = readStrip(g, primary, radius);
-  if (!other.found) return r;
-  const auto r2 = readStrip(g, other, radius);
+  if (!other.found) return readStrip(g, primary, radius);
+  WallMatches h1, h2;
+  auto r = readStrip(g, primary, radius, &h1);
+  const auto r2 = readStrip(g, other, radius, &h2);
+  const bool y1 = r[1].supported(), y2 = r2[1].supported();
   // Vertical: combine both sides when both are supported; use the clean side when one hits a splice.
   const double tolY = std::max(1.5, 0.004 * g.height);
-  if (r[1].supported() && r2[1].supported()) {
+  if (y1 && y2) {
     const double v1 = r[1].value, v2 = r2[1].value;
     // Double-perforation film tilt from left vs right vertical displacement.
     const double x1 = 0.5 * (primary.hole0 + primary.hole1);
@@ -2383,7 +2413,7 @@ std::array<Reading, 2> readStrips(const G& g, const Strip& primary, const Strip&
       r[1].value = 0.5 * (v1 + v2);
       r[1].pairedPerforations = true;
     }
-  } else if (!r[1].supported() && r2[1].supported()) {
+  } else if (!y1 && y2) {
     r[1] = r2[1];
   }
   // Horizontal: pool all 2-D vertically-aligned hole estimates from both left and right sides.
@@ -2396,20 +2426,34 @@ std::array<Reading, 2> readStrips(const G& g, const Strip& primary, const Strip&
       r[0] = r2[0];
       r[0].angle = angle;
     }
-    double dyShift = kNaN;
-    if (r[1].supported()) dyShift = -r[1].value;
-    else if (r2[1].supported()) dyShift = -r2[1].value;
-    if (std::isfinite(dyShift)) {
-      const auto h1 = measureHolePatchesX(g, primary, dyShift);
-      const auto h2 = measureHolePatchesX(g, other, dyShift);
+    // On skewed film, the two rows cross the scan at different heights.
+    // Keep each side aligned to its own holes when both halves agree.
+    // A splice can hide one side, in which case the other sets the height.
+    if (y1 || y2) {
+      if (!y1) h1 = measureHolePatchesX(g, primary, -r2[1].value, true);
+      if (!y2) h2 = measureHolePatchesX(g, other, -r[1].value, true);
+      const double tolX = std::max(1.5, 0.004 * g.width);
+      // Only the opposite row can distinguish a large inward shift from
+      // the picture edge. Outward movement has no such ambiguity.
+      auto rejectAperture = [&](WallMatches& row, const Strip& s, const WallMatches& opposite) {
+        row.erase(std::remove_if(row.begin(), row.end(), [&](const auto& p) {
+          if (inward(s.side) * p.first <= s.patchRx) return false;
+          return std::none_of(opposite.begin(), opposite.end(), [&](const auto& q) {
+            return std::abs(p.first - q.first) <= tolX;
+          });
+        }), row.end());
+      };
+      const bool hadWalls = !h1.empty() || !h2.empty();
+      rejectAperture(h1, primary, h2);
+      rejectAperture(h2, other, h1);
       std::vector<double> all, v1, v2;
       for (auto [dx, ym] : h1) { v1.push_back(-dx); all.push_back(-dx); }
       for (auto [dx, ym] : h2) { v2.push_back(-dx); all.push_back(-dx); }
-      if (!all.empty()) {
+      if (hadWalls) {
         const double savedAngle = r[0].angle;
-        const double tolX = std::max(1.5, 0.004 * g.width);
         r[0] = Reading{};
         r[0].angle = savedAngle;
+        if (all.empty()) return r;
         r[0].value = median(all);
         if (!v1.empty() && !v2.empty()) {
           r[0].a = median(v1);
@@ -2426,8 +2470,6 @@ std::array<Reading, 2> readStrips(const G& g, const Strip& primary, const Strip&
           if (!up.empty() && !lo.empty() && std::abs(r[0].a - r[0].b) > tolX) { r[0].value = kNaN; r[0].disagree = true; }
         }
       }
-      // Horizontal: pool all 2-D vertically-aligned hole estimates from both left and right sides,
-      // or average both sides' 1-D hole-side readings when both sides use full-hole side tracking.
     }
   } else if (r[0].supported() && r2[0].supported()) {
     const double v1 = r[0].value, v2 = r2[0].value;
@@ -3093,6 +3135,7 @@ struct Setup {
   bool frameMoves[2] = {false, false};
   // Perforations only: this axis follows the frame edges instead (Automatic, when frameMoves).
   bool edgeAxis[2] = {false, false};
+  bool edgesFollowHoles = false;  // both aperture sides tracked the same sideways weave
   bool checkClippedPerforations = false;  // use the aperture when only clipped hole readings are doubtful
   // Perforations, Automatic: the frame lines, followed vertically when found.
   FrameLines lines;
@@ -3115,7 +3158,7 @@ inline void takeWide(std::array<Reading, 2>& r, const std::array<Reading, 2>& wi
   // normal search can put both halves of one strip on the same wrong wall.
   // If the wider search aligns both rows and they agree on both axes, use
   // their horizontal position too. Keep an independently verified normal fit.
-  if (perf && r[0].supported() && !r[1].supported() &&
+  if (perf && !r[1].supported() &&
       wide[0].pairedPerforations && wide[1].pairedPerforations) {
     r[0] = wide[0];
     r[0].wide = true;
@@ -3350,6 +3393,7 @@ Setup setupTrackingNormal(const std::vector<const G*>& raw, const std::vector<co
       const double maxP = std::max(st.strip.pitch, cand[os].pitch);
       if (std::abs(st.strip.pitch - cand[os].pitch) <= std::max(4.0, 0.03 * maxP) && candCover[os][1] >= 0.5) {
         st.otherStrip = cand[os];
+        allowPairedWallSearch(st.strip, st.otherStrip, raw.front()->width);
         FGS_LOG("perforations both sides: using %s as secondary (pitch %d vs %d)\n", os == kLeft ? "left" : "right", cand[os].pitch, st.strip.pitch);
       }
     };
@@ -3391,7 +3435,9 @@ Setup setupTrackingNormal(const std::vector<const G*>& raw, const std::vector<co
 // by more than about 0.1% of the width (2 px on a 2K scan). In some prints the picture was printed out of step with the
 // perforations; the holes then hold still while the picture still weaves.
 template <class G>
-std::array<bool, 2> frameInsidePerforations(const std::vector<const G*>& raw, const std::vector<const G*>& edges, const Setup& st, const bool use[4], int radius) {
+std::array<bool, 2> frameInsidePerforations(const std::vector<const G*>& raw, const std::vector<const G*>& edges, const Setup& st, const bool use[4], int radius,
+                                            bool* edgesFollowHoles = nullptr) {
+  if (edgesFollowHoles) *edgesFollowHoles = false;
   std::array<bool, 2> moves{false, false};
   if (st.track != kTrackPerforations || !st.strip.found || raw.size() < 3 || raw.size() != edges.size()) return moves;
   const double limit = std::max(2.0, 0.001 * raw.front()->width);
@@ -3406,18 +3452,24 @@ std::array<bool, 2> frameInsidePerforations(const std::vector<const G*>& raw, co
     // misread) is not the frame moving.
     double lo[2] = {0, 0}, hi[2] = {0, 0};  // the reference: all at 0
     int both = 0;
+    double excursion = 0;
     for (size_t f = 0; f < strips.size(); ++f) {
       const Reading& p = strips[f][size_t(a)];
       const Reading& e = borders[f][size_t(a)];
       // Only frames where both halves of the strip and both frame edges agree.
       if (!p.supported() || !e.supported()) continue;
       ++both;
+      excursion = std::max(excursion, std::abs(p.value));
       const double d[2] = {e.a - p.value, e.b - p.value};
       for (int k = 0; k < 2; ++k) { lo[k] = std::min(lo[k], d[k]); hi[k] = std::max(hi[k], d[k]); }
     }
     const int others = int(raw.size()) - 1;
     const double spread = std::min(hi[0] - lo[0], hi[1] - lo[1]);
-    moves[size_t(a)] = both >= std::max(2, others - 1) && spread > limit;
+    const bool covered = both >= std::max(2, others - 1);
+    moves[size_t(a)] = covered && spread > limit;
+    if (a == 0 && edgesFollowHoles && covered && excursion > limit &&
+        std::max(hi[0] - lo[0], hi[1] - lo[1]) <= limit)
+      *edgesFollowHoles = true;
     FGS_LOG("frame against perforations, %s: read on %d/%d, spread %.2f/%.2f px (limit %.2f)\n", a ? "vertical" : "horizontal", both, others, hi[0] - lo[0], hi[1] - lo[1], limit);
   }
   return moves;
@@ -3583,12 +3635,12 @@ Setup setupTrackingFrom(const std::vector<const G*>& raw, const std::vector<cons
   }
   // Perforations are followed by default. When the frame moves against them, Automatic follows
   // the frame edges on that axis; asked for perforations, the plugin only suggests it.
-  const auto moves = frameInsidePerforations(raw, edges, st, use, radius);
+  const auto moves = frameInsidePerforations(raw, edges, st, use, radius,
+                                             track == kTrackAutomatic ? &st.edgesFollowHoles : nullptr);
   for (int a = 0; a < 2; ++a) {
     st.frameMoves[a] = moves[size_t(a)];
-    // Automatic follows the frame edges vertically only. Sideways, the edges found beside the
-    // picture on perforated film were a soundtrack or a line in the picture (a doorway) on every
-    // clip tested, while the holes held the film; the plugin then only suggests Track: Frame Edges.
+    // Keep the holes as the horizontal reference. A single edge beside
+    // the picture can belong to a soundtrack or to the scene itself.
     st.edgeAxis[a] = moves[size_t(a)] && track == kTrackAutomatic && a == 1;
   }
   // Automatic on perforated film: the frame lines, when found, hold the picture vertically.
@@ -3719,6 +3771,19 @@ Setup setupTracking(const std::vector<const G*>& raw, const std::vector<const G*
   return alt;
 }
 
+// A splice can obscure a row of holes for one frame. Only borrow the
+// aperture position if both sides tracked the holes on the sample frames
+// and still agree in the normal search. Never override conflicting walls.
+inline bool missingHoleWall(const Setup& st, const Reading& x) {
+  return st.edgesFollowHoles && st.trusted[0] && !st.edgeAxis[0] && !std::isfinite(x.value) && !x.disagree;
+}
+
+inline void recoverHoleWall(const Setup& st, Reading& x, const Reading& edges) {
+  if (missingHoleWall(st, x) && edges.supported() && !edges.wide &&
+      std::abs(edges.a - edges.b) <= std::max(1.0, st.geometry.width * 0.001))
+    x = edges;
+}
+
 // Perforations, on an axis where the picture moves against the holes (Setup::edgeAxis): the frame
 // edges' reading. Two agreeing edges from the normal search stand on their own. Check a single
 // edge or a wider match against the holes, then use the nearby picture-to-hole offset for gaps.
@@ -3780,6 +3845,18 @@ inline void useFrameLines(Reading& v, const Reading& lines) {
   v.holes = holes;
 }
 
+// Measure the same points on the film when a tilted or bowed frame line
+// shifts sideways. Otherwise that horizontal weave leaks into the vertical reading.
+inline FrameLines alignedFrameLines(const Setup& st, const Reading& horizontal) {
+  FrameLines fl = st.lines;
+  if (st.trusted[0] && horizontal.supported() && fl.hi <= st.geometry.width) {
+    const int shift = std::clamp(-int(std::lround(horizontal.value)), -fl.lo, st.geometry.width - fl.hi);
+    fl.lo += shift;
+    fl.hi += shift;
+  }
+  return fl;
+}
+
 // Search distance for the frame lines when the holes give no position: the normal one, or the wider
 // one where the holes could not be read either (both lines must still be found and keep their
 // distance, which a picture line cannot fake).
@@ -3829,21 +3906,21 @@ void edgeCutPartner(Reading& r, const G& g, const R& raw, const Setup& st, doubl
 // frames of a splice), anywhere within the wider search. `g` is the frame on the perceptual
 // scale, `raw` as sent (what the holes are compared on).
 template <class G, class R>
-Reading readLinesNearHoles(const G& g, const R& raw, const Setup& st, int radius, double holes) {
-  if (st.frameMoves[1] && st.lines.choice == 0) {
-    const Reading picture = readFrameLines(g, st.lines, radius, kNaN);
+Reading readLinesNearHoles(const G& g, const R& raw, const Setup& st, const FrameLines& fl, int radius, double holes) {
+  if (st.frameMoves[1] && fl.choice == 0) {
+    const Reading picture = readFrameLines(g, fl, radius, kNaN);
     if (picture.supported()) return picture;
   }
-  Reading l = readFrameLines(g, st.lines, frameLineRadius(st, radius, holes), holes);
+  Reading l = readFrameLines(g, fl, frameLineRadius(st, radius, holes), holes);
   edgeCutPartner(l, g, raw, st, holes);
-  const bool checkHoleOffset = st.lines.choice == 0 && !st.lines.dark && std::isfinite(holes) && st.strip.pitch > 0;
+  const bool checkHoleOffset = fl.choice == 0 && !fl.dark && std::isfinite(holes) && st.strip.pitch > 0;
   if (checkHoleOffset) {
     // Frame-line candidates that shift far from a readable perforation must
     // resolve a whole-hole ambiguity, otherwise they are competing image lines.
     const auto consistent = [&](double value) {
       const double d = value - holes;
       return std::isfinite(d) && std::abs(std::remainder(d, st.strip.pitch)) <=
-             std::max(5.0, 0.008 * st.lines.separation());
+             std::max(5.0, 0.008 * fl.separation());
     };
     auto reject = [&](Reading& line) {
       if (consistent(line.value)) return;
@@ -3860,14 +3937,14 @@ Reading readLinesNearHoles(const G& g, const R& raw, const Setup& st, int radius
     };
     reject(l);
     if (std::isfinite(l.value)) return l;
-    Reading u = readFrameLines(g, st.lines, frameLineRadius(st, radius, kNaN), kNaN);
+    Reading u = readFrameLines(g, fl, frameLineRadius(st, radius, kNaN), kNaN);
     edgeCutPartner(u, g, raw, st, holes);
     reject(u);
     if (std::isfinite(u.value)) return u;
   }
   if (l.supported()) return l;
   if (std::isfinite(holes) && !checkHoleOffset) {
-    Reading u = readFrameLines(g, st.lines, frameLineRadius(st, radius, kNaN), kNaN);
+    Reading u = readFrameLines(g, fl, frameLineRadius(st, radius, kNaN), kNaN);
     edgeCutPartner(u, g, raw, st, holes);
     if (u.supported()) return u;
     if (std::isfinite(l.value)) return l;
@@ -3879,7 +3956,7 @@ Reading readLinesNearHoles(const G& g, const R& raw, const Setup& st, int radius
   // frame lines, both found at their own distance apart, still place the frame; one line alone
   // only when the other is off the scan. Where the holes read, they must sit a whole number of
   // holes away from the frame lines.
-  Reading use = readFrameLines(g, st.lines, int(0.45 * st.lines.separation()), kNaN);
+  Reading use = readFrameLines(g, fl, int(0.45 * fl.separation()), kNaN);
   edgeCutPartner(use, g, raw, st, holes);
   FGS_LOG("far frame lines: %.1f (%.1f %.1f) quality %.2f holes %.1f\n", use.value, use.a, use.b, use.quality, holes);
   if (!use.supported()) return l;
@@ -4021,15 +4098,19 @@ std::array<Reading, 2> readFrame(const G& raw, const G& edge, const Setup& st, c
   auto r = perf ? readStrips(raw, st.strip, st.otherStrip, radius) : readEdges(edge, st.geometry, st.reference, use, radius);
   if (st.wideRadius > 0 && wantsWide(r, perf))
     takeWide(r, perf ? readStrips(raw, st.wideStrip, st.otherWideStrip, st.wideRadius) : readEdges(edge, st.geometry, st.reference, use, st.wideRadius), perf);
-  if (perf && (st.edgeAxis[0] || st.edgeAxis[1])) {
+  if (perf && (st.edgeAxis[0] || st.edgeAxis[1] || missingHoleWall(st, r[0]))) {
     auto e = readEdges(edge, st.geometry, st.reference, use, radius);
+    recoverHoleWall(st, r[0], e[0]);
     const int wide = wideSearch(radius, edge.width);
     if (wide > radius + 2 && wantsWide(e)) takeWide(e, readEdges(edge, st.geometry, st.reference, use, wide));
     followFrameEdges(r, e, st.edgeAxis, edge.width, edge.height);
   }
   if (st.checkClippedPerforations && !r[1].pairedPerforations)
     checkClippedPerforationReading(r[1], readEdges(edge, st.geometry, st.reference, use, radius)[1], edge.height);
-  if (perf && st.lines.found) useFrameLines(r[1], readLinesNearHoles(edge, raw, st, radius, r[1].value));
+  if (perf && st.lines.found) {
+    const auto fl = alignedFrameLines(st, r[0]);
+    useFrameLines(r[1], readLinesNearHoles(edge, raw, st, fl, radius, r[1].value));
+  }
   return r;
 }
 

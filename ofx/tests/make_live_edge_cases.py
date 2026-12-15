@@ -97,6 +97,37 @@ def rotation_target():
     return rock, level
 
 
+def paired_perforations(out):
+    """Both axes move at once. The two frame lines can slope across the scan."""
+    records = []
+    w, h = 800, 600
+    x = np.arange(w, dtype=float)[None, :]
+    y = np.arange(h, dtype=float)[:, None]
+    moves = [(4, 3), (-15, 6), (12, -3), (1, -11), (-4, 7), (-14, 4), (0, 0),
+             (8, -3), (16, 4), (-16, -2), (-6, 8), (4, -2), (2, 9)]
+    for kind in ('paired_motion', 'tilted_lines', 'missing_row'):
+        source, expected = [], []
+        for index, (dx, dy) in enumerate(moves):
+            u, v = x - dx, y - dy
+            holes = (box(22, 72, u) + box(w-72, w-22, u)) * box(25, 69, v % 120)
+            # Each side disappears once, on a frame with a large horizontal shift.
+            if kind == 'missing_row' and index in (1, 8):
+                holes = np.where(u < w / 2 if dx > 0 else u >= w / 2, 0., holes)
+            tilt = 0.029 if kind == 'tilted_lines' else 0.
+            row = v - tilt * (u - w / 2)
+            lines = box(55, 65, row) + box(535, 545, row)
+            detail = 0.05 * np.cos((u+index)/9.) * np.sin(v/8.)
+            aperture = box(95, w-95, u)
+            value = (0.19 + holes * 0.75) * (1. - aperture)
+            value += (0.07 + (0.49 + detail) * (1. - lines)) * aperture
+            rgb = np.repeat(value[..., None], 3, axis=2).astype(np.float32)
+            source.append(rgb)
+            expected.append(shift_sinc(rgb, -dx, -dy))
+        records.append(write(out, 'live_' + kind, np.array(source), np.array(expected),
+                             extra_params={}, tolerance=0.002, note='paired perforations near the picture edge'))
+    return records
+
+
 def aperture_cases(out):
     """Known motion with partial or defocused film borders, and one manual corner."""
     records = []
@@ -180,6 +211,7 @@ def aperture_cases(out):
             note = 'custom region touching the side and top of the scan'
         records.append(write(out, 'live_' + kind, np.array(source), np.array(expected),
                              extra_params=settings, tolerance=0.002, note=note))
+    records.extend(paired_perforations(out))
     # Two marks on one side rotate about the centre of the picture.
     # Their midpoint moves even though the picture centre stays fixed.
     rock, level = rotation_target()

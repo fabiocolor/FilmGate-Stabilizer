@@ -46,11 +46,12 @@ number. Check a few frames around splices before replacing a previous render.
 
 ### Automated and installation checks
 
-The CPU tests passed 171 scenarios on Windows, Linux and Apple silicon,
-including soft borders at the search limit, damaged perforations on either
-side and rotation with two off-centre marks. The Intel Mac build passed the
-same tests under Rosetta. CUDA on Windows and Metal on Apple silicon each
-passed 155 GPU scenarios, including a 6221 × 4704 render. The Linux CPU suite also passed
+The CPU tests passed 174 scenarios on Windows, Linux and Apple silicon.
+They covered simultaneous shifts on both axes, sloping frame lines, a
+missing row of perforations, soft borders at the search limit and rotation
+with two off-centre marks. The Intel Mac build passed the same tests under
+Rosetta. CUDA on Windows and Metal on Apple silicon each passed 158 GPU
+scenarios, including a 6221 × 4704 render. The Linux CPU suite also passed
 with AddressSanitizer and UndefinedBehaviorSanitizer enabled.
 
 The Linux installer passed a clean install and an upgrade from 1.4 in separate
