@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -122,6 +124,52 @@ class FilmGateStabilizerTests(unittest.TestCase):
             setting = (out / 'FilmGateStabilizer.setting').read_text()
             self.assertIn('FilmGateStabilizerX', setting)
             self.assertNotIn('GateLock', setting)
+
+    def _decoder(self, program):
+        """Stream a one-pixel frame from a real child without requiring a codec."""
+        start = subprocess.Popen
+        children = []
+
+        def launch(cmd, **options):
+            child = start([sys.executable, '-c', program], **options)
+            children.append(child)
+            # A blocked pipe must fail the test without hanging the suite.
+            timeout = threading.Timer(10, child.kill)
+            timeout.start()
+            self.addCleanup(timeout.cancel)
+            return child
+
+        for replacement in (mock.patch.object(G.shutil, 'which', return_value=sys.executable),
+                            mock.patch.object(G, 'probe_video', return_value=(1, 1, 1)),
+                            mock.patch.object(G, 'passthrough_sync_options', return_value=[]),
+                            mock.patch.object(G.subprocess, 'Popen', side_effect=launch)):
+            replacement.start()
+            self.addCleanup(replacement.stop)
+        return G.iter_video_frames('clip.mov'), children
+
+    def test_video_reader_closes_early(self):
+        frames, children = self._decoder(
+            "import sys\nwhile True:\n    sys.stdout.buffer.write(bytes(6 * 1024))")
+        self.addCleanup(frames.close)
+        index, image = next(frames)
+        self.assertEqual((index, image.shape), (0, (1, 1, 3)))
+        frames.close()
+        self.assertIsNotNone(children[0].poll())
+        self.assertTrue(children[0].stdout.closed)
+
+    def test_video_reader_reports_failure(self):
+        frames, children = self._decoder(
+            "import sys\nprint('broken frame', 'x' * 1048576, file=sys.stderr)\nsys.exit(7)")
+        with self.assertRaisesRegex(RuntimeError, r'ffmpeg failed \(7\): broken frame') as failure:
+            list(frames)
+        self.assertLess(len(str(failure.exception)), 17000)
+        self.assertTrue(children[0].stdout.closed)
+
+    def test_video_reader_rejects_partial_frame(self):
+        frames, children = self._decoder("import sys; sys.stdout.buffer.write(bytes(5))")
+        with self.assertRaisesRegex(ValueError, 'Short read on video frame 0'):
+            list(frames)
+        self.assertTrue(children[0].stdout.closed)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg/ffprobe required')
     def test_direct_video_input_mov_prores(self):
