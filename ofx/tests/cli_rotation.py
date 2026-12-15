@@ -75,6 +75,32 @@ def verify(build, plugin, work):
             raise AssertionError(f"rotation changed on playback for {frame.name}")
     print(f"All {len(angles)} live and replayed frames match the plugin. Maximum error {error:.6f} radians.")
 
+    # With two marks on the left or top, their midpoint moves when the
+    # picture rotates. The image centre and the saved track must not drift.
+    for side, x2, y2 in (("left", "11.5", "87.5"), ("top", "88.5", "12.5")):
+        track = work / f"{side}.ofx.txt"
+        args = ["--track", "custom_region", "--correct-rotation", "on",
+                "--region1-mode", "feature", "--region1-x", "11.5", "--region1-y", "12.5", "--region1-size", "9",
+                "--region2-mode", "feature", "--region2-x", x2, "--region2-y", y2, "--region2-size", "9",
+                "--export-tracking", str(track)]
+        custom = run_case(side, "source", args, build, plugin, work, work)
+        if not custom["ok"]:
+            raise AssertionError(custom)
+        frames = json.loads((work / side / "cli_summary.json").read_text())["frames"]
+        drift = max(math.hypot(f["dx"], f["dy"]) for f in frames)
+        error = max(abs(f["rotation_radians"] - a) for f, a in zip(frames, angles))
+        if len(frames) != len(angles) or drift > 0.25 or error * 300 >= 0.5:
+            raise AssertionError(f"{side} marks gave {drift:.3f} px drift and {error:.6f} radians error")
+        replay = side + "-replay"
+        result = run_case(replay, "source", ["--analysis", str(track), "--matching", "frame_numbers"],
+                          build, plugin, work, work)
+        if not result["ok"]:
+            raise AssertionError(result)
+        for frame in source.iterdir():
+            if (work / side / "cli" / frame.name).read_bytes() != (work / replay / "cli" / frame.name).read_bytes():
+                raise AssertionError(f"{side} marks changed on playback for {frame.name}")
+        print(f"Two {side} marks, centre drift {drift:.3f} px. All {len(frames)} replayed frames match.")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="fgs-rotation-") as tmp:

@@ -3,13 +3,15 @@
 ## Version 1.5.0 (unreleased)
 
 These checks used the release candidate with the default settings unless a
-control is named. The tests used overscans with visible film borders.
+control is named. We used overscans with visible film borders and a crop
+without borders to test manual tracking.
 
 | System | Host | What was checked |
 | --- | --- | --- |
 | Windows x64 | DaVinci Resolve Studio 21.2.1.7 | Fusion exported 24 film shots and a black-bars test, once with FilmGate bypassed and once with it enabled. All 50 ProRes 422 HQ exports matched the source dimensions, rate, duration and frame count, covering 2,880 frames in each pass. |
 | Windows x64 | Resolve Edit and Color | Edit rendered the steam-whistle scan. All 120 decoded frames matched Fusion. Color rendered Ellis Island and a 2048 × 1556 scan with two rows of perforations. The two pages agreed on framing. Some 10-bit samples differed by up to three levels. A second Color render of Ellis Island matched the first exactly. |
 | macOS, Apple silicon | Nuke Indie 17.1v2 | Metal rendered the steam-whistle scan and a 16 mm night scene at their original sizes. Both tests compared 24 frames with FilmGate bypassed and enabled. |
+| macOS, Apple silicon | Natron 2.6.0 | The native renderer exported both 24-frame shots with FilmGate bypassed and enabled at 1440 × 1080 and 2368 × 1712. |
 | Linux x86-64 | Natron 2.5.0 | The renderer completed both 24-frame tests and a 120-frame night scene at 2368 × 1712, then exited normally. The node editor also ran manual edge, perforation, reference, two-region and rotation controls. |
 
 ### What changed on the scans
@@ -24,6 +26,15 @@ control is named. The tests used overscans with visible film borders.
   FilmGate follow the film edge.
 - On the 120-frame night shot in Natron, movement of the right picture edge
   fell from 4.10 to 0.63 pixels at the 95th percentile over 119 frame pairs.
+- On the shorter night excerpt, the same measurement fell from 4.77 to
+  0.28 pixels in Nuke Indie and from 4.79 to 0.32 pixels in Natron on
+  both macOS and Linux. Each test covered 23 frame pairs.
+- In Natron on Linux, we added known shifts and tilts to a 1440 × 1080
+  crop with no film borders. Automatic left all 49 frames unchanged. With
+  two custom regions on the left and **Correct Rotation** enabled, the
+  added movement at the centre fell from 15.28 to 1.12 pixels at the 95th
+  percentile. We compared the result with the same settings on the original
+  crop, measuring features outside both tracking regions.
 
 ### Projects saved in 1.4
 
@@ -35,16 +46,19 @@ number. Check a few frames around splices before replacing a previous render.
 
 ### Automated and installation checks
 
-The CPU tests passed 166 scenarios on Windows, Linux and Apple silicon. The
-Intel Mac build passed the same set under Rosetta. CUDA on Windows and Metal
-on Apple silicon each passed 150 GPU scenarios, including a 6221 × 4704
-render. The Linux CPU suite also passed with AddressSanitizer and
-UndefinedBehaviorSanitizer enabled.
+The CPU tests passed 171 scenarios on Windows, Linux and Apple silicon,
+including soft borders at the search limit, damaged perforations on either
+side and rotation with two off-centre marks. The Intel Mac build passed the
+same tests under Rosetta. CUDA on Windows and Metal on Apple silicon each
+passed 155 GPU scenarios, including a 6221 × 4704 render. The Linux CPU suite also passed
+with AddressSanitizer and UndefinedBehaviorSanitizer enabled.
 
 The Linux installer passed a clean install and an upgrade from 1.4 in separate
-plugin directories. The Windows and macOS packages were unpacked and their
-plugins checked against the tested builds. Full installer runs on those two
-systems remain unverified for 1.5.
+plugin directories. In isolated Wine environments, the Windows installer
+passed a clean install, an upgrade from 1.4 and an uninstall after each.
+All 26 installed bundle files matched the Windows build. The macOS package
+was unpacked and the universal plugin matched the tested build. Native
+installer runs on Windows and macOS remain unverified for 1.5.
 
 Resolve on macOS and Linux, DustBuster+ and physical Intel Mac hardware have
 not been verified with this version. Earlier host checks are listed below.

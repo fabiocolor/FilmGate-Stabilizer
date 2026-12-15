@@ -288,8 +288,24 @@ inline Edge lineInProfile(const std::vector<double>& p, int first, bool dark, in
     const double frac = denom < -1e-9 ? std::clamp(0.5 * (v0 - v2) / denom, -0.5, 0.5) : 0.0;
     return first + idx + frac + 0.5;
   };
-  const double et = subpix(fall, bi);
-  const double eb = subpix(rise, bj);
+  // A sharp step produces a plateau in the four-pixel slope. Texture
+  // can move its maximum by several pixels. When both lips have nearly
+  // all their contrast in one or two pixels, use those transitions.
+  auto sharp = [&](int i, double polarity, double strength) {
+    auto step = [&](int j) { return polarity * (p[j-1] - p[j]); };
+    int k = i - 1;
+    for (int j = i; j <= i+1; ++j)
+      if (step(j) + step(j+1) > step(k) + step(k+1)) k = j;
+    if (step(k) + step(k+1) < 0.9*strength || k < 2 || k+2 >= n ||
+        std::max(std::abs(step(k-1)), std::abs(step(k+2))) > 0.1*strength) return kNaN;
+    const double a = std::max(0., step(k)), b = std::max(0., step(k+1));
+    return first + k + b/(a+b);
+  };
+  double et = sharp(bi, sign, fall[bi]), eb = sharp(bj, -sign, rise[bj]);
+  if (!std::isfinite(et) || !std::isfinite(eb) || eb - et < wLo - 0.5 || eb - et > wHi + 0.5) {
+    et = subpix(fall, bi);
+    eb = subpix(rise, bj);
+  }
   e.position = 0.5 * (et + eb);
   e.width = eb - et;
   e.strength = bestSc;
@@ -858,6 +874,10 @@ void refineEdgeSections(const G& g, const Geometry& geo, int side, Edge& edge) {
   }
 }
 
+// The refined slope looks eight pixels either side of the peak and uses
+// up to 15 pixels of context plus the preceding sample for its derivative.
+constexpr int kBroadEdgeMargin = 8 + 15 + 1;
+
 // Defocus can spread an aperture transition across ten pixels or more.
 // Average along the film before locating the strongest slope. Measuring
 // on this scale avoids following grain inside a wide, low-contrast ramp.
@@ -867,17 +887,19 @@ Edge broadEdge(const G& g, const Geometry& geo, int side, int radius, double* su
   const int lo = geo.lo(side), hi = geo.hi(side);
   const bool reverse = inward(side) < 0;
   const int c = surround ? 0 : int(std::lround(geo.center[side]));
-  const int start = surround ? 0 : (reverse ? dim - c : c) - radius - 3;
-  const int first = std::max(0, start), last = std::min(dim, surround ? int(0.22*dim) + 18 : start + 2*radius + 7);
+  const int center = reverse ? dim - c : c;
+  const int first = surround ? 0 : std::max(0, center - radius - kBroadEdgeMargin);
+  const int last = std::min(dim, surround ? int(0.22*dim) + 18 : center + radius + kBroadEdgeMargin + 1);
   const int n = last - first;
   if (n < 38) return {};
   const int origin = reverse ? dim - last : first;
   auto p = crossProfile(g, side, origin, n, lo, hi);
   if (reverse) std::reverse(p.begin(), p.end());
-  const int begin = surround ? std::max(40, int(0.045*dim)) : 16;
+  const int begin = surround ? std::max(40, int(0.045*dim)) : std::max(16, center - radius - first);
+  const int end = surround ? n - 16 : std::min(n - 16, center + radius - first + 1);
   int at = -1;
   double step = 0;
-  for (int i = begin; i < n - 16; ++i) {
+  for (int i = begin; i < end; ++i) {
     const double s = p[size_t(i+9)] - p[size_t(i-9)];
     if (s > step) { step = s; at = i; }
   }
@@ -1134,20 +1156,102 @@ HolePair croppedHoles(const G& g, int side) {
     const auto it = rows.begin() + along;
     const Edge lip = edgeInProfile({it - reach, it + reach}, along - reach, half == 0 ? kBottom : kTop, false);
     if (!lip.ok() || lip.strength < 0.07 * contrast) return {};
-    std::vector<double> cols(size_t(depth), 0.);
+    std::vector<double> cols(size_t(depth), 0.), row(size_t(depth), 0.), positions;
     for (int i = 0; i < 32; ++i) {
       const int y = a + span * (16 + 3*i) / 128;
-      for (int x = 0; x < depth; ++x) cols[size_t(x)] += g.at(column(x), y) / 32.;
+      for (int x = 0; x < depth; ++x) {
+        row[size_t(x)] = g.at(column(x), y);
+        cols[size_t(x)] += row[size_t(x)] / 32.;
+      }
+      if (i < 4 || i >= 28) continue;
+      const Edge e = edgeInProfile(row, 0, kRight, false);
+      if (e.ok() && e.strength >= 0.055*contrast && e.position >= 0.07*w && e.position <= 0.20*w)
+        positions.push_back(e.position);
     }
     const Edge wall = edgeInProfile(cols, 0, kRight, false);
-    if (!wall.ok() || wall.strength < 0.055 * contrast || wall.position < 0.07*w || wall.position > 0.20*w ||
-        cols[size_t(wall.position) + w / 40] > light - 0.25*contrast) return {};
-    pair[size_t(half)] = {side == kLeft ? wall.position : w - wall.position, lip.position, wall.position, double(span)};
+    if (!wall.ok() || wall.strength < 0.055 * contrast || wall.position < 0.07*w || wall.position > 0.20*w) return {};
+    // A sharp tear can dominate the average even when most of the wall
+    // is intact. Keep the averaged edge unless a majority of the central
+    // rows put the wall clearly to the same side of it.
+    double x = wall.position;
+    const double tolerance = std::max(1.5, 0.004*w);
+    int left = 0, right = 0;
+    for (double p : positions) {
+      if (std::abs(p - x) > 0.025*w) continue;
+      left += p < x - tolerance;
+      right += p > x + tolerance;
+    }
+    if (left > 12 || right > 12) x = median(positions);
+    if (cols[size_t(x) + w / 40] > light - 0.25*contrast) return {};
+    pair[size_t(half)] = {side == kLeft ? x : w - x, lip.position, x, double(span)};
   }
   const auto& a = pair[0];
   const auto& b = pair[1];
   if (std::abs(a.x - b.x) > 0.025*w || b.y - a.y < 0.40*h || b.y - a.y > 0.68*h) return {};
   return pair;
+}
+
+// A tear can move an entire perforation wall. On a tight scan with a
+// visible aperture, check the two picture edges too. Coordinates run from
+// the perforated side towards the opposite margin on either orientation.
+struct CroppedGate {
+  double first = kNaN, last = kNaN, margin = kNaN;
+  bool found() const { return std::isfinite(first) && std::isfinite(last) && std::isfinite(margin); }
+};
+
+template <class G>
+CroppedGate croppedGate(const G& g, int side, const HolePair& pair) {
+  const int w = g.width, h = g.height, r = std::max(2, w/320);
+  const int wall = int(std::lround(0.5*(pair[0].width + pair[1].width)));
+  const int start = std::max(0, wall - w/40), end = std::min(w/4, wall + w/30);
+  const int opposite = w - w/8;
+  // A dark band with a bright outer edge distinguishes the opposite
+  // margin from a vertical feature in a moving picture.
+  std::vector<double> first, last, outside;
+  std::vector<double> sum(size_t(w/8) + 1);
+  for (int i = 0; i < 16; ++i) {
+    auto profile = [&](int x0, int x1) {
+      for (int x = x0; x < x1; ++x) {
+        double value = 0;
+        for (int j = 0; j < 6; ++j)
+          value += g.at(side == kLeft ? x : w-1-x, h/4 + (12*i + 2*j + 1)*h/384);
+        sum[size_t(x-x0+1)] = sum[size_t(x-x0)] + value / 6;
+      }
+    };
+    // Difference of adjacent means. A wider support on large scans
+    // keeps grain and fine scratches from displacing a soft edge.
+    auto locate = [&](int lo, int hi, double sign) {
+      const auto slope = [&](int x) { return sign * (sum[x+r] - 2*sum[x] + sum[x-r]) / r; };
+      int peak = -1;
+      double best = 0.015;
+      for (int x = std::max(lo, r+1); x < hi; ++x) {
+        const double v = slope(x);
+        if (v > best) { best = v; peak = x; }
+      }
+      if (peak < 0) return kNaN;
+      const double a = slope(peak-1), b = slope(peak+1), d = 2*best - a - b;
+      return peak + (d > 1e-9 ? std::clamp(0.5*(b-a)/d, -0.5, 0.5) : 0.);
+    };
+    profile(start, end);
+    const double a = locate(0, end-start-r, 1);
+    if (std::isfinite(a)) first.push_back(start + a);
+    profile(opposite, w);
+    const double b = locate(0, w-opposite-r, 1);
+    if (!std::isfinite(b)) continue;
+    outside.push_back(opposite + b);
+    const double c = locate(int(b) - w/20, int(b) - std::max(3, w/200), -1);
+    if (std::isfinite(c)) last.push_back(opposite + c);
+  }
+  auto supported = [&](const std::vector<double>& x, size_t required) {
+    if (x.size() < required) return kNaN;
+    const double centre = median(x);
+    std::vector<double> close;
+    for (double p : x) if (std::abs(p - centre) < 0.008*w) close.push_back(p);
+    return close.size() >= required ? median(close) : kNaN;
+  };
+  const double a = supported(first, 8), b = supported(last, 9), c = supported(outside, 12);
+  if (!(c - b >= 0.005*w && c - b <= 0.05*w)) return {};
+  return {a, b, c - b};
 }
 
 // Perforation strip: rows of the margin on one side, compared by 1-D profiles and 2-D hole patches.
@@ -1176,6 +1280,7 @@ struct Strip {
   int radius = 0;   // search distance the profiles were built with (vertical)
   int radiusX = 0;  // horizontal search distance
   bool cropped = false;
+  CroppedGate gate;
   HolePair pair{};  // separately measured large holes when a rigid strip fails
   int pitch = 0;    // distance between holes in rows, 0 when it cannot be measured
 };
@@ -2151,6 +2256,21 @@ inline std::vector<Reading> alignToFrame(const std::vector<Reading>& in) {
   return out;
 }
 
+inline double croppedShift(const Strip& s, const CroppedGate& gate, int width, double u, double v) {
+  if (!gate.found() || std::abs(gate.margin - s.gate.margin) > 0.01*width) return kNaN;
+  const double a = inward(s.side) * (s.gate.first - gate.first);
+  const double b = inward(s.side) * (s.gate.last - gate.last);
+  const double holes = (u + v) / 2, picture = (a + b) / 2;
+  if (std::max(std::abs(a), std::abs(b)) > s.radius ||
+      std::abs(a - holes) > 0.008*width || std::abs(b - holes) > 0.016*width) return kNaN;
+  // If three walls agree to half a pixel, a tear in the fourth wall
+  // should have no influence. Otherwise balance the two sides of the
+  // picture with the pair of holes, allowing for skew and shrinkage.
+  if (std::abs(a - b) < 0.5 && std::min(std::abs(picture-u), std::abs(picture-v)) < 0.5)
+    return picture;
+  return (a + b + holes) / 3;
+}
+
 template <class G>
 std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
   std::array<Reading, 2> r;
@@ -2171,6 +2291,10 @@ std::array<Reading, 2> readStrip(const G& g, const Strip& s, int radius) {
       const double limit = (a == 0 ? 0.07 : 0.035) * s.pitch;
       if (std::max(std::abs(u), std::abs(v)) > s.radius || std::abs(u - v) > limit) continue;
       r[a].a = u; r[a].b = v; r[a].value = 0.5*(u+v);
+      if (a == 0 && s.gate.found()) {
+        const double dx = croppedShift(s, croppedGate(g, s.side, pair), g.width, u, v);
+        if (std::isfinite(dx)) r[a].value = dx;
+      }
     }
     return r;
   }
@@ -3796,6 +3920,30 @@ Setup setupCustomTracking(const std::vector<const G*>& edges, const RegionSpec s
   return st;
 }
 
+// The renderer rotates around the image centre. Custom tracking measures the
+// shift at the marks, which can both be on one side of the picture. Express
+// that same inverse map at the image centre using the angle actually applied.
+inline double appliedShift(const Setup& st, int axis, double value, double strength, double theta) {
+  if (!std::isfinite(value)) return 0;
+  const double shift = value * strength;
+  if (st.track != kTrackCustom || std::abs(theta) <= 1e-6 ||
+      !st.regions[0].found || !st.regions[1].found) return shift;
+  double x = 0, y = 0;
+  int count = 0;
+  for (const auto& reg : st.regions) {
+    if (reg.mode != 1 && reg.mode != (axis == 0 ? 3 : 2)) continue;
+    x += reg.cx;
+    y += reg.cy;
+    ++count;
+  }
+  if (!count) return shift;  // This axis follows automatic frame edges.
+  // Region centres are measured from the outer pixel boundary.
+  const double rx = 0.5 * st.geometry.width - x / count;
+  const double ry = 0.5 * st.geometry.height - y / count;
+  const double c = 1 - std::cos(theta), s = std::sin(theta);
+  return shift + (axis == 0 ? c * rx - s * ry : c * ry + s * rx);
+}
+
 // Measures 1 or 2 user-placed custom regions on `edge` (perceptual scale). When both regions
 // measure the same axis, their midpoint is averaged so aperture-size changes hold the frame centre.
 // Any axis not covered by the custom region(s) falls back to automatic frame edges if present.
@@ -4031,7 +4179,8 @@ void considerSideBands(Setup& st, const std::vector<const G*>& frames, const boo
 // before bypassing the general search. A splice or a weak sample goes
 // through the regular multi-reference selection.
 template <class G>
-Setup croppedSetup(const std::vector<const G*>& raw, const std::vector<const G*>& edges, int side, int radius) {
+Setup croppedSetup(const std::vector<const G*>& raw, const std::vector<const G*>& edges, int side, int radius,
+                   bool useSides = false) {
   Setup st;
   const int w = raw.front()->width, h = raw.front()->height;
   Strip& strip = st.strip;
@@ -4057,6 +4206,15 @@ Setup croppedSetup(const std::vector<const G*>& raw, const std::vector<const G*>
   st.side = side;
   st.automatic = true;
   st.lines = detectFrameLines(edges, raw, strip, radius);
+  if (useSides && st.lines.found && st.lines.dark) {
+    strip.gate = croppedGate(*raw.front(), side, strip.pair);
+    for (size_t i = 1; strip.gate.found() && i < raw.size(); ++i) {
+      const auto pair = croppedHoles(*raw[i], side);
+      const auto gate = croppedGate(*raw[i], side, pair);
+      if (!std::isfinite(croppedShift(strip, gate, w, top.x - pair[0].x, bottom.x - pair[1].x)))
+        strip.gate = {};
+    }
+  }
   for (int a : {0, 1}) { st.trusted[a] = true; st.cover[a] = 1.; }
   return st;
 }
@@ -4074,7 +4232,7 @@ Setup setupAutomatic(const std::vector<const G*>& raw, const std::vector<const G
   if (n < 4 || edges.size() != n) return setupTracking(raw, edges, track, side, use, radius);
   if (track == kTrackAutomatic && side > kRight) {
     for (int s : {kLeft, kRight}) {
-      Setup st = croppedSetup(raw, edges, s, radius);
+      Setup st = croppedSetup(raw, edges, s, radius, use[kLeft] && use[kRight]);
       if (st.strip.found) return st;
     }
   }

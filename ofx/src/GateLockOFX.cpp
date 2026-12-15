@@ -1101,6 +1101,11 @@ std::shared_ptr<LiveState> prepareLive(Instance& in, const LiveSettings& ls, con
   return state;
 }
 
+int edgeReadRadius(const fgs::Geometry& g, int side, int radius) {
+  // The reversed profile starts one pixel before its continuous coordinate.
+  return radius + (g.broad[side] ? fgs::kBroadEdgeMargin + 1 : 4);
+}
+
 // Correction (right, down) of one frame in its own pixels, NaN per axis where it cannot be
 // measured, with the two independent estimates when there are two (opposite edges).
 // `radius` is the normal search, or the wider one (with the wider strip) for a lost frame.
@@ -1121,6 +1126,11 @@ std::array<fgs::Reading, 2> measureWith(const LiveState& st, const LiveSettings&
       x0 = std::max(0, x0); y0 = std::max(0, y0);
       x1 = std::min(im.width(), x1); y1 = std::min(im.height(), y1);
       if (x1 > x0 && y1 > y0) view.rects.push_back(lumaRect(im, x0, y0, x1 - x0, y1 - y0));
+      if (s.gate.found()) {
+        const int width = im.width()/8;
+        const int left = s.side == fgs::kLeft ? im.width() - width : 0;
+        view.rects.push_back(lumaRect(im, left, im.height()/4, width, im.height()/2));
+      }
     };
     addStripRect(strip);
     addStripRect(otherStrip);
@@ -1139,7 +1149,7 @@ std::array<fgs::Reading, 2> measureWith(const LiveState& st, const LiveSettings&
       const int offset = int(std::ceil(std::abs(section.reference.position - g.sectionAnchor[side])));
       sectionMargin = std::max(sectionMargin, offset + fgs::edgeSectionRadius(g.width) + 3);
     }
-    int r = radius + 4 + lineMargin + sectionMargin;
+    int r = edgeReadRadius(g, side, radius) + lineMargin + sectionMargin;
     if (fgs::vertical(side) && g.band[side].outer.ok()) {
       const double depth = side == fgs::kLeft ? g.center[side] : g.width - g.center[side];
       // Cover the outer search, the local wall checks and the inner search.
@@ -1170,7 +1180,7 @@ std::array<fgs::Reading, 2> measureCustom(const LiveState& st, const LiveSetting
     const auto& g = st.geometry;
     for (int side = 0; side < 4; ++side) {
       if (covers[fgs::vertical(side) ? 0 : 1] || !ls.edge[side] || !g.found[side]) continue;
-      const int c = int(std::lround(g.center[side])), r = radius + 4;
+      const int c = int(std::lround(g.center[side])), r = edgeReadRadius(g, side, radius);
       if (fgs::vertical(side)) view.rects.push_back(lumaRect(im, c - r, g.lo(side), 2 * r + 1, g.hi(side) - g.lo(side), true));
       else view.rects.push_back(lumaRect(im, g.lo(side), c - r, g.hi(side) - g.lo(side), 2 * r + 1, true));
     }
@@ -1504,9 +1514,9 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
     if (timingEnabled())
       logLine("frame %.0f: tracking %.1f ms", time,
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
-    const double dx = ls.axes == 2 || !st->trusted[0] || !std::isfinite(c[0]) ? 0.0 : c[0] * ls.strength;
-    const double dy = ls.axes == 1 || !st->trusted[1] || !std::isfinite(c[1]) ? 0.0 : c[1] * ls.strength;
     const double theta = ls.correctRotation && std::isfinite(c[2]) ? c[2] * ls.strength : 0.0;
+    const double dx = ls.axes == 2 || !st->trusted[0] ? 0.0 : fgs::appliedShift(st->setup, 0, c[0], ls.strength, theta);
+    const double dy = ls.axes == 1 || !st->trusted[1] ? 0.0 : fgs::appliedShift(st->setup, 1, c[1], ls.strength, theta);
     if (!note.empty()) logLine("live: frame %.0f: %s", time, note.c_str());
     logLine("live: frame %.0f correction %+.3f %+.3f px (rot %+.4f deg)", time, dx, dy, theta * 180.0 / kPi);
     const bool useRot = std::abs(theta) > 1e-6;

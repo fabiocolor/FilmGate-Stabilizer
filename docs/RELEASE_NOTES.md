@@ -13,9 +13,10 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 - **Thin frame lines** can help when other edges are missing. If the scan cuts off too much of the line, FilmGate may correct only one direction.
 - **Scanner borders.** A narrow strip of black padding can stay still while the film moves. The tracker now ignores that strip when looking for the moving frame edge.
 - **Resolve Fusion.** FilmGate checks where the clip ends so it can measure the last frame without requesting an extra sample beyond the clip.
-- **Custom Region** can follow one or two marks, even when part of a box extends past the scan during a shift. Place one box over a corner or use two widely spaced marks and enable **Correct Rotation** to hold a tilted scan level.
+- **Custom Region** can follow one or two marks, even when part of a box extends past the scan during a shift. Place one box over a corner or use two widely spaced marks and enable **Correct Rotation** to hold a tilted scan level. Both marks can be on the same side of the scan. Choose details fixed to the film, away from moving subjects.
 - **Advanced** includes **Frame Line** for scans where only the upper or lower divider is clear.
 - **Soft or cropped borders.** Automatic checks several sides of a soft aperture and can follow a moving strip of film only a few pixels wide. Where both sides have a clear outer wall, FilmGate can hold the picture centre through a change in aperture width.
+- **Torn perforations.** If a tight scan shows two partial holes, leave both picture edges visible. When the frame lines and the opposite margin are clear, Automatic can check the hole positions against the sides of the picture. If a tear hides a whole hole, try **Frame Edges** or place a **Custom Region** on an undamaged mark.
 - **Rendering.** FilmGate can reuse measurements across simultaneous renders of the same frames. CPU shifts use smaller working buffers and retain the default 32-lobe filter.
 
 ### Batch rendering

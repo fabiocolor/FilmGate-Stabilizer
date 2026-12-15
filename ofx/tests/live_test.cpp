@@ -179,6 +179,21 @@ static void thinFrameLineNearCrop() {
 }
 
 static void lineSpacing() {
+  // Four-pixel slopes have a plateau on a hard cut. Moving texture
+  // beside a stationary line must not move either lip of the line.
+  for (bool dark : {false, true}) {
+    for (double dy : {0., 1., -2., 1.25, 1.5, 1.75, 0.1, 0.95}) {
+      std::vector<double> profile;
+      for (int i = 0; i < 51; ++i) {
+        const double scene = 0.56 + 0.021*std::cos(0.24*i + 4*dy);
+        const double level = scene - 0.4*box(21 + dy, 30 + dy, i);
+        profile.push_back(dark ? level : 1. - level);
+      }
+      const auto edge = fgs::lineInProfile(profile, 0, dark, 6);
+      expect(std::abs(edge.position - 25.5 - dy) < 0.04, "sharp frame line", edge.position, 25.5 + dy);
+      expect(std::abs(edge.width - 9) < 0.06, "sharp frame line width", edge.width, 9);
+    }
+  }
   fgs::Reading pair;
   pair.value = 12.; pair.a = 10.; pair.b = 14.; pair.fromLines = true;
   expect(pair.stableLinePair(), "matching pair of dividers", 0, 0);
@@ -614,6 +629,19 @@ static void croppedPerforations() {
     const auto r = fgs::readFrame(frames[1], frames[1], st, use, 16);
     expect(r[0].supported() && std::abs(r[0].value + 3.25) < 0.01, "inside walls of cropped holes", r[0].value, -3.25);
     expect(r[1].supported() && std::abs(r[1].value - 3.25) < 0.01, "facing edges of cropped holes", r[1].value, 3.25);
+    for (double shift : {0., 3., -3.}) {
+      // A sharp chip across part of the upper hole is stronger than the soft intact wall.
+      Gray chipped = scan(side, shift, 0);
+      const double wall = 85 + (side == fgs::kLeft ? shift : -shift);
+      for (int y = 0; y < 95; ++y)
+        for (int x = 0; x < w / 4; ++x) {
+          const double v = y < 40 ? box(-30, wall - 10, x) : 0.5 * (1 + std::erf((wall - x - 0.5) / 4));
+          chipped.v[size_t(y)*w + (side == fgs::kLeft ? x : w-1-x)] = float(0.26 + 0.53*v);
+        }
+      const auto m = fgs::readStrip(chipped, st.strip, 16);
+      expect(m[0].supported() && std::abs(m[0].value + shift) < 0.3,
+             "chip on a cropped perforation", m[0].value, -shift);
+    }
     const Gray torn = scan(side, 0, 0, false);
     const auto lost = fgs::readStrip(torn, st.strip, 16);
     expect(!std::isfinite(lost[0].value) && !std::isfinite(lost[1].value),
@@ -623,6 +651,49 @@ static void croppedPerforations() {
            "incomplete pair requires a full search", 0, 0);
     const auto far = fgs::readStrip(scan(side, 20, 0), st.strip, 16);
     expect(!std::isfinite(far[0].value), "cropped holes respect the search limit", far[0].value, fgs::kNaN);
+
+    // A long tear leaves a perfectly straight but displaced wall. The
+    // other perforation and both edges of the picture still agree.
+    auto gate = [&](int dx, bool damage, bool border, int extra = 0) {
+      Gray g = scan(side, dx, 0);
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+          const int u = side == fgs::kLeft ? x - dx : w - 1 - x + dx;
+          float& v = g.v[size_t(y)*w + x];
+          if (damage && y < 95 && u >= 77 && u < 85) v = 0.26f;
+          if (u >= 93 && u < 586 + extra)
+            v = std::abs(y - 40) <= 4 || std::abs(y - 426) <= 4 ? 0.12f : 0.53f;
+          if (border && u >= 607 + extra) v = 0.69f;
+        }
+      return g;
+    };
+    frames.clear();
+    views.clear();
+    for (int dx : {0, -2, 5, -4, 3}) frames.push_back(gate(dx, false, true));
+    for (const auto& f : frames) views.push_back(&f);
+    const auto setup = [&](const bool enabled[4]) {
+      return fgs::setupAutomatic(views, views, fgs::kTrackAutomatic, 2, enabled, 16);
+    };
+    const auto paired = setup(use);
+    expect(paired.strip.cropped && paired.lines.found, "gate beside cropped holes", paired.lines.found, 1);
+    const int sign = side == fgs::kLeft ? 1 : -1;
+    const auto chipped = gate(3, true, true);
+    const auto position = [&](const Gray& g, const fgs::Setup& s) {
+      return fgs::readStrip(g, s.strip, 16)[0].value;
+    };
+    const double held = position(chipped, paired);
+    expect(std::abs(held + 3) < 0.01, "aperture confirms intact wall", held, -3);
+    bool one[4] = {true, true, true, true};
+    one[1-side] = false;
+    const double single = position(chipped, setup(one)), holeOnly = -3 + 4*sign;
+    expect(std::abs(single - holeOnly) < 0.01, "disabled opposite edge", single, holeOnly);
+    for (const Gray& missing : {gate(3, true, false), gate(3, true, true, -18)}) {
+      const double x = position(missing, paired);
+      expect(std::abs(x - holeOnly) < 0.01, "missing or unrelated opposite edge", x, holeOnly);
+    }
+    frames.back() = gate(3, false, false);
+    const double unconfirmed = position(chipped, setup(use));
+    expect(std::abs(unconfirmed - holeOnly) < 0.01, "border required on all sample frames", unconfirmed, holeOnly);
   }
 }
 
@@ -658,8 +729,7 @@ static void fadedOppositeEdge() {
 static void broadAperture() {
   constexpr int w = 1024, h = 768;
   auto ramp = [](double d) { return std::clamp(0.5 + d/10., 0., 1.); };
-  std::vector<Gray> scans;
-  for (double shift : {0., 2.25, -3.5, 4.75, 0.5}) {
+  auto scan = [=](double shift) {
     Gray g;
     g.width = w; g.height = h;
     g.v.resize(size_t(w)*h);
@@ -668,8 +738,10 @@ static void broadAperture() {
         const double v = ramp(x + .5 - 102. - shift) * ramp(y + .5 - 69. + shift) * ramp(689. - shift - y - .5);
         g.v[size_t(y)*w+x] = float(0.25 + 0.32*v);
       }
-    scans.push_back(std::move(g));
-  }
+    return g;
+  };
+  std::vector<Gray> scans;
+  for (double shift : {0., 2.25, -3.5, 4.75, 0.5}) scans.push_back(scan(shift));
   std::vector<const Gray*> views;
   for (const auto& f : scans) views.push_back(&f);
   bool use[4] = {true,true,true,true};
@@ -680,6 +752,11 @@ static void broadAperture() {
   const auto d = fgs::readFrame(scans[1], scans[1], setup, use, 26);
   expect(std::abs(d[0].value + 2.25) < 0.15, "wide border X", d[0].value, -2.25);
   expect(std::abs(d[1].value - 2.25) < 0.15, "wide border Y", d[1].value, 2.25);
+  for (double shift : {-24., 24.}) {
+    const auto far = fgs::readEdges(scan(shift), setup.geometry, setup.reference, use, 26);
+    expect(std::abs(far[0].value + shift) < 0.15, "soft edge near X search limit", far[0].value, -shift);
+    expect(std::abs(far[1].value - shift) < 0.15, "soft edge near Y search limit", far[1].value, shift);
+  }
   fgs::Setup flat;
   for (int side : {0, 2, 3}) flat.geometry.padPos[side] = setup.geometry.center[side];
   fgs::Setup still = flat;
@@ -781,6 +858,43 @@ static void borderRegions() {
             if (mode != 3) expect(std::abs(r.dy + dy) < 0.05, "partially visible region Y", r.dy, -dy);
           }
       }
+}
+
+static void customRotationPivot() {
+  fgs::Setup st;
+  st.track = fgs::kTrackCustom;
+  st.geometry.width = 1000;
+  st.geometry.height = 600;
+  for (auto& reg : st.regions) {
+    reg.found = true;
+    reg.mode = 1;
+    reg.cx = 100;
+  }
+  st.regions[0].cy = 50;
+  st.regions[1].cy = 350;
+  auto check = [&](int axis, double value, double strength, double angle, double target) {
+    const double shift = fgs::appliedShift(st, axis, value, strength, angle);
+    expect(std::abs(shift - target) < 1e-9, "custom rotation pivot", shift, target);
+  };
+  // Pure rotation around (500, 300) moves the midpoint (100, 200).
+  // Undo that motion, leaving only the chosen translation at the centre.
+  for (double a : {-0.02, 0.0, 0.02}) {
+    const double x = 400 * (std::cos(a) - 1) + 100 * std::sin(a);
+    const double y = 100 * (std::cos(a) - 1) - 400 * std::sin(a);
+    check(0, x + 4, 1, a, 4);
+    check(1, y - 3, 1, a, -3);
+    check(0, 2 * x + 4, 0.5, a, 2);
+    check(1, fgs::kNaN, 1, a, 0);
+  }
+  st.regions[1].mode = 2;
+  check(0, 2, 1, .01, 2 + 400 * (1 - std::cos(.01)) - 250 * std::sin(.01));
+  st.regions[0].mode = 2;
+  check(0, 2, 1, .01, 2);  // Horizontal follows the automatic frame edges.
+  st.regions[1].cx = 900;
+  st.regions[1].cy = 550;
+  check(1, 5, 0.5, .01, 2.5);
+  st.regions[1].found = false;
+  check(1, 5, 0.5, .01, 2.5);
 }
 
 static void sideBands() {
@@ -901,6 +1015,7 @@ int main() {
   qualifyAutomatic(false, true, false);
   sideBands();
   borderRegions();
+  customRotationPivot();
   correlationOffsets();
   softEdges();
   largePerforations();

@@ -25,11 +25,19 @@ Fixed
 - A false reading of partly cut-off perforations or frame lines is rejected.
 - A large vertical slip could cause a sideways jump. When both rows of
   perforations agree on the new position, FilmGate uses it on both axes.
+- A sharp tear in a partly visible perforation could pull the picture
+  sideways. Automatic also checks the picture edges when the margins
+  and frame lines are clear.
+- Picture detail beside a sharp frame line could move the measured
+  line by a pixel even when the film was still.
+- Soft edges remain measurable near either end of the search range.
 - A soft aperture can be tracked against a uniform surround when several
   moving edges confirm its position.
 - Dark margins on both sides can hold the picture centre when the aperture
   changes width. A faint noise peak no longer makes a moving edge look fixed.
 - A custom region at a corner can track movement toward the edge of the scan.
+- With two custom regions on the same side of a scan, correcting rotation
+  could also move the picture sideways or vertically.
 - The plugin builds with GCC 16.
 
 Performance
