@@ -2,6 +2,35 @@
 
 Longer notes for each release are in [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
+## 1.5.0 (unreleased)
+
+Added
+- **Track: Automatic**, the new default: perforations when they can be read,
+  otherwise frame edges, with frame lines holding the picture vertically.
+- **Reference: Automatic**, the new default: starts from the middle of the clip
+  and checks it against the frames around it.
+- Warning for letterbox and pillarbox bars.
+- **Custom Region** tracking, **Correct Rotation** and **Frame Line**.
+- **Perforation Side: Automatic**, which uses both rows when they match.
+
+Fixed
+- Thin black scanner borders could hold the tracker still while the film moved.
+- Resolve Fusion could skip the last frame or try to read past the end of a clip.
+- Frame lines on Super 8 are no longer taken for extra perforations.
+- A false reading of partly cut-off perforations or frame lines is rejected.
+- A soft aperture can be tracked against a uniform surround when several
+  moving edges confirm its position.
+- Dark margins on both sides can hold the picture centre when the aperture
+  changes width. A faint noise peak no longer makes a moving edge look fixed.
+- A custom region at a corner can track movement toward the edge of the scan.
+- The plugin builds with GCC 16.
+
+Performance
+- Concurrent renders can share reference measurements for identical input
+  frames. The CPU renderer uses less temporary memory for subpixel shifts.
+- The CPU and GPU renderers skip unnecessary filter passes for shifts
+  along a single axis.
+
 ## 1.4.0
 
 Added

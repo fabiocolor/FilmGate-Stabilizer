@@ -69,7 +69,7 @@ does not install Python or FFmpeg.
 **macOS** uses the system's `pkgbuild`:
 
 ```sh
-sh installers/macos/package.sh ofx/build/macos 1.4.0 dist
+sh installers/macos/package.sh ofx/build/macos 1.5.0 dist
 ```
 
 **Windows** uses NSIS 3. Run from a 64-bit Visual Studio developer shell with
@@ -77,13 +77,13 @@ sh installers/macos/package.sh ofx/build/macos 1.4.0 dist
 generator.
 
 ```powershell
-py -3 installers/windows/package.py ofx/build/native 1.4.0 dist
+py -3 installers/windows/package.py ofx/build/native 1.5.0 dist
 ```
 
 **Linux** packages a completed x86-64 build:
 
 ```sh
-sh installers/linux/package.sh ofx/build/native 1.4.0 dist
+sh installers/linux/package.sh ofx/build/native 1.5.0 dist
 ```
 
 The scripts write to the output directory supplied as the last argument. Only
@@ -107,24 +107,39 @@ c++ -std=c++17 -O2 -Iofx/src ofx/tests/live_test.cpp -o live_test && ./live_test
 `ofx/tests/live_cli.cpp` runs the same measurement on any clip piped in from
 `ffmpeg`, and prints the correction of every frame.
 
-Plugin tests. These load the built plugin in a small test host and check the
-corrected pixels against the Python reference renderer, including four cases
-where the plugin measures the weave itself. Use a new output folder each time.
+### Plugin checks
+
+Run CTest for the synthetic tracking, concurrency and CPU pixel checks. The
+scenario host then loads the built module and compares rendered pixels with
+the Python renderer or with a known shift. Use a new output folder for each
+run. This example uses the native build on Linux or Windows. On macOS replace
+`ofx/build/native` with `ofx/build/macos`. If using Visual Studio, run the
+Python commands from a shell with the virtual environment activated and
+replace `python3` with `python`.
 
 ```sh
-python3 ofx/tests/run_scenarios.py --build ofx/build/macos --out outputs/scenarios
+ctest --test-dir ofx/build/native -C Release --output-on-failure
+python3 ofx/tests/run_scenarios.py --build ofx/build/native --out outputs/scenarios
+python3 ofx/tests/make_live_edge_cases.py outputs/edges
+python3 ofx/tests/run_scenarios.py --build ofx/build/native --out outputs/edges --existing
 python3 ofx/tests/identity_cases.py outputs/identity
-python3 ofx/tests/run_scenarios.py --build ofx/build/macos --out outputs/identity --existing
+python3 ofx/tests/run_scenarios.py --build ofx/build/native --out outputs/identity --existing
 ```
 
-On a Mac, also test the Metal path with GPU buffers:
+Add `--large` to the first scenario command to include the larger scans
+through 6K. For a GPU check, use the same three case directories with native
+device buffers. This example uses CUDA. On a Mac use `--backend metal` and
+the macOS build directory.
 
 ```sh
-python3 ofx/tests/run_metal_scenarios.py --build ofx/build/macos --cases outputs/scenarios --out outputs/metal
+python3 ofx/tests/run_gpu_scenarios.py --backend cuda --build ofx/build/native --cases outputs/scenarios --out outputs/gpu
+python3 ofx/tests/run_gpu_scenarios.py --backend cuda --build ofx/build/native --cases outputs/edges --out outputs/gpu-edges
+python3 ofx/tests/run_gpu_scenarios.py --backend cuda --build ofx/build/native --cases outputs/identity --out outputs/gpu-identity
 ```
 
-`ofx/tests/replay_cases.py --help` replays saved cases on another machine, and
-its `--cuda` option runs the CUDA cases.
+The GPU checks use positive-stride float RGBA buffers. CPU cases also cover
+packed depths and negative row strides. Check the [host results](TESTED.md)
+for tests inside editing and compositing applications.
 
 ## Rendering without a host
 
