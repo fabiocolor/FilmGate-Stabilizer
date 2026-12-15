@@ -46,5 +46,10 @@ This check passed with the Windows x64, macOS Apple silicon and Linux x86-64
 modules. The synthetic target uses 10-bit RGB DPX at 480 × 360. The largest
 angular error on Linux was 0.001040 radians, or 0.312 pixels at a corner.
 
+Two more runs place both tracking regions on the left edge or both at the
+top. The target rotates without translating. On Linux the largest shift
+at the picture centre was 0.115 pixels for the left pair and 0.081 pixels
+for the top pair. All 26 replayed frames matched the live renders exactly.
+
 These results cover the tested CPU renders. See [host compatibility](TESTED.md)
 for separate Metal, CUDA and application tests.

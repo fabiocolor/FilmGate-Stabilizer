@@ -74,32 +74,78 @@ def write(out, name, src, exp, *, times=None, track=0, search=3.0, fill=3, toler
     return {'case': name, 'note': note}
 
 
+def rotation_target():
+    # A rigid aperture rocks around the frame centre. The middle image is level.
+    # Use an analytic target with texture, so ignoring rotation visibly fails.
+    w, h = 480, 360
+    y, x = np.mgrid[:h, :w] + 0.5
+    x -= w / 2
+    y -= h / 2
+
+    def tilted(angle):
+        u, v = x * np.cos(angle) - y * np.sin(angle), y * np.cos(angle) + x * np.sin(angle)
+        aperture = box(-185, 185, u - 0.5) * box(-135, 135, v - 0.5)
+        detail = 0.46 + 0.15 * np.cos(u / 4) + 0.10 * np.sin(v / 3)
+        # Add texture to the film base. A flat surround is digital padding.
+        base = 0.04 + 0.006 * np.cos(u * 0.81) * np.sin(v * 0.72)
+        rgb = (base + aperture * detail).astype(np.float32)
+        return np.stack([rgb, rgb, rgb, np.ones_like(rgb)], axis=2)
+
+    angles = np.linspace(-0.012, 0.012, 13)
+    rock = np.stack([tilted(angle) for angle in angles])
+    level = np.repeat(tilted(0)[None], len(rock), axis=0)
+    return rock, level
+
+
 def aperture_cases(out):
     """Known motion with partial or defocused film borders, and one manual corner."""
     records = []
     # Clip starts at a nonzero host time. The middle frame is the reference.
     moves = [(4, -3), (-2, 1), (1, 3), (-3, -1), (2, 3), (-1, -4), (0, 0),
              (1, -2), (-2, 1), (3, 2), (-1, 4), (2, -3), (-3, 2)]
-    for kind in ('cropped_left', 'cropped_right', 'soft_aperture', 'narrow_margin',
-                 'clean_aperture', 'changing_width', 'custom_margin'):
+    for kind in ('cropped_left', 'cropped_right', 'cropped_gate_left', 'cropped_gate_right',
+                 'soft_aperture', 'narrow_margin',
+                 'clean_aperture', 'full_aperture', 'changing_width', 'custom_margin'):
         w, h = (640, 480) if kind.startswith('cropped') else (896, 672)
         x = np.arange(w, dtype=float)[None, :]
         y = np.arange(h, dtype=float)[:, None]
         rng = np.random.default_rng(709)
         source, expected = [], []
         for dx, dy in moves:
+            # Test both signs near the 22-pixel limit. A lone horizontal
+            # edge needs a second frame, opposite edges confirm each other.
+            if kind in ('clean_aperture', 'full_aperture') and len(source) in (3, 10):
+                dx = 20 if len(source) == 3 else -20
+                dy = -dx
+            if kind == 'clean_aperture' and len(source) in (4, 11):
+                dx = 19 if len(source) == 4 else -19
             u, v = x - dx, y - dy
             # Detail inside the picture makes a wrong displacement visible.
             if kind.startswith('cropped'):
-                patch = ((u < 85) if kind.endswith('left') else (u >= w - 85))
-                holes = patch & ((v < 95) | (v >= 358))
+                col = u if kind.endswith('left') else w - 1 - u
+                holes = (col < 85) & ((v < 95) | (v >= 358))
                 value = 0.26 + 0.53 * holes
+                if kind.startswith('cropped_gate'):
+                    # The entire upper wall is missing on two frames. The dark
+                    # margin opposite the holes and the aperture are intact.
+                    if len(source) in (3, 10):
+                        value = np.where((v < 95) & (col >= 77), 0.26, value)
+                    line = (np.abs(v-40) <= 4) | (np.abs(v-426) <= 4)
+                    value = np.where((col >= 93) & (col < 586), np.where(line, 0.12, 0.53), value)
+                    value = np.where(col >= 607, 0.69, value)
+                elif len(source) in (3, 10):
+                    # A sharp notch cuts into the softer wall of one perforation.
+                    wall = np.where(v < 40, col < 75, 1 / (1 + np.exp((col + 0.5 - 85) / 2)))
+                    value = np.where(v < 95, 0.26 + 0.53 * wall, value)
                 value += (np.abs(u - w/2) < w*0.28) * 0.11 * np.cos(u/4) * np.sin(v/4)
-            elif kind in ('soft_aperture', 'clean_aperture'):
+            elif kind in ('soft_aperture', 'clean_aperture', 'full_aperture'):
                 def ramp(z):
                     return np.clip(0.5 + z / 10, 0, 1)
                 aperture = ramp(u-98) * ramp(v-69) * ramp(h-71-v)
                 detail = 0.11 * np.cos(u/5) * np.sin(v/5) * (u > 135) * (v > 105) * (v < h-110)
+                if kind == 'full_aperture':
+                    aperture *= ramp(w-98-u)
+                    detail *= u < w-135
                 value = (0.25 + 0.32 * aperture + detail) ** 2
                 if kind == 'soft_aperture':
                     value += rng.normal(0., 0.004, (h, w))
@@ -134,6 +180,16 @@ def aperture_cases(out):
             note = 'custom region touching the side and top of the scan'
         records.append(write(out, 'live_' + kind, np.array(source), np.array(expected),
                              extra_params=settings, tolerance=0.002, note=note))
+    # Two marks on one side rotate about the centre of the picture.
+    # Their midpoint moves even though the picture centre stays fixed.
+    rock, level = rotation_target()
+    for name, x2, y2 in (('left', 11.5, 87.5), ('top', 88.5, 12.5)):
+        controls = dict(track=3, correct_rotation=1,
+                        region1_mode=1, region1_x=11.5, region1_y=12.5, region1_size=9,
+                        region2_mode=2, region2_x=x2, region2_y=y2, region2_size=9)
+        records.append(write(out, 'live_custom_rotation_' + name, rock, level,
+                             extra_params=controls, tolerance=0.005,
+                             note='off-centre marks hold the picture through a rotation'))
     return records
 
 
@@ -243,25 +299,7 @@ def main():
             exp[at] = shift_sinc(src[at], 0, -jump)
         rec.append(write(out, 'live_' + name, src, exp, track=2, search=2.5, tolerance=0.005,
                          automatic=True, note='Isolated picture slip' if real else 'Only the border moves'))
-    # A rigid aperture rocks around the frame centre. The middle image is level.
-    # Use an analytic target with texture, so ignoring rotation visibly fails.
-    w, h = 480, 360
-    y, x = np.mgrid[:h, :w] + 0.5
-    x -= w / 2
-    y -= h / 2
-
-    def tilted(angle):
-        u, v = x * np.cos(angle) - y * np.sin(angle), y * np.cos(angle) + x * np.sin(angle)
-        aperture = box(-185, 185, u - 0.5) * box(-135, 135, v - 0.5)
-        detail = 0.46 + 0.15 * np.cos(u / 4) + 0.10 * np.sin(v / 3)
-        # Add texture to the film base. A flat surround is digital padding.
-        base = 0.04 + 0.006 * np.cos(u * 0.81) * np.sin(v * 0.72)
-        rgb = (base + aperture * detail).astype(np.float32)
-        return np.stack([rgb, rgb, rgb, np.ones_like(rgb)], axis=2)
-
-    angles = np.linspace(-0.012, 0.012, 13)
-    rock = np.stack([tilted(angle) for angle in angles])
-    level = np.repeat(tilted(0)[None], len(rock), axis=0)
+    rock, level = rotation_target()
     rec.append(write(out, 'live_rotation_rgba', rock, level, extra_params={'track': 0, 'correct_rotation': 1},
                      tolerance=0.004, note='Correct Rotation holds the aperture level'))
     rec.append(write(out, 'live_rotation_off_rgba', rock, rock, extra_params={'track': 0},

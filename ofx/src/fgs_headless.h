@@ -247,8 +247,8 @@ inline Correction liveCorrection(const LiveState& st, const LiveSettings& ls, co
   }
   if (!std::isfinite(c.value[0]) && !std::isfinite(c.value[1]) && !c.theta)
     c.note = "this frame could not be measured and is left as it is";
-  if (std::isfinite(c.value[0])) c.dx = c.value[0] * ls.strength;
-  if (std::isfinite(c.value[1])) c.dy = c.value[1] * ls.strength;
+  c.dx = fgs::appliedShift(st, 0, c.value[0], ls.strength, c.theta);
+  c.dy = fgs::appliedShift(st, 1, c.value[1], ls.strength, c.theta);
   return c;
 }
 
