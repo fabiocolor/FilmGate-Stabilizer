@@ -5,20 +5,18 @@ command-line analyzer and presets inside the bundle) for DaVinci Resolve, Nuke,
 Natron, DustBuster+ and other OFX hosts. Close your host application before
 installing, then reopen it.
 
-The installers are not signed. I don't pay for an Apple Developer ID or a
-Windows code-signing certificate, so macOS and Windows will warn you the first
-time. The steps below get past those warnings. If you prefer, you can check the
-download against `SHA256SUMS.txt` from the same release, or build the plugin
-yourself ([BUILD.md](BUILD.md)).
+The macOS and Windows installers are unsigned, so you may see a warning.
+Check your download against `SHA256SUMS.txt` from the same release before
+opening it. You can also [build from source](BUILD.md).
 
 Downloads are on the
 [releases page](https://github.com/fabiocolor/FilmGate-Stabilizer/releases).
 
 ## macOS
 
-1. Download `FilmGateStabilizer-1.4.0-macos.zip` and unzip it (or download
-   `FilmGateStabilizer-1.4.0-macOS.pkg` directly).
-2. Open `FilmGateStabilizer-1.4.0-macOS.pkg`.
+1. Download `FilmGateStabilizer-1.5.0-macos.zip` and unzip it (or download
+   `FilmGateStabilizer-1.5.0-macOS.pkg` directly).
+2. Open `FilmGateStabilizer-1.5.0-macOS.pkg`.
 3. macOS will say it can't check the package for malicious software. Close that
    message and allow it:
    - **macOS 15 and later:** open System Settings → Privacy & Security, scroll
@@ -33,8 +31,8 @@ From Terminal you can also remove the quarantine flag first, then open the
 package normally:
 
 ```sh
-xattr -dr com.apple.quarantine ~/Downloads/FilmGateStabilizer-1.4.0-macOS.pkg
-open ~/Downloads/FilmGateStabilizer-1.4.0-macOS.pkg
+xattr -dr com.apple.quarantine ~/Downloads/FilmGateStabilizer-1.5.0-macOS.pkg
+open ~/Downloads/FilmGateStabilizer-1.5.0-macOS.pkg
 ```
 
 Only do this for a file you downloaded from this repository's releases page.
@@ -46,8 +44,8 @@ an administrator password).
 
 ## Windows
 
-1. Download `FilmGateStabilizer-1.4.0-windows-x64.exe` (or
-   `FilmGateStabilizer-1.4.0-windows-x64.zip` and extract it).
+1. Download `FilmGateStabilizer-1.5.0-windows-x64.exe` (or
+   `FilmGateStabilizer-1.5.0-windows-x64.zip` and extract it).
 2. Run the setup program. It needs administrator rights, because the OFX folder
    is shared by all users.
 3. SmartScreen will show "Windows protected your PC". Click **More info**, then
@@ -72,8 +70,8 @@ filter menu.
 ## Linux
 
 ```sh
-tar -xzf FilmGateStabilizer-1.4.0-linux-x86_64.tar.gz
-cd FilmGateStabilizer-1.4.0-linux-x86_64
+tar -xzf FilmGateStabilizer-1.5.0-linux-x86_64.tar.gz
+cd FilmGateStabilizer-1.5.0-linux-x86_64
 sudo ./install.sh
 ```
 

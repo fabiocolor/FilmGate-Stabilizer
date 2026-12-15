@@ -53,7 +53,7 @@ def strip(w, h, n, amplitude, seed=5, border=True):
 
 def write(out, name, src, exp, *, times=None, track=0, search=3.0, fill=3, tolerance=0.01, warning=-1,
           scale=1.0, markers=(), depth='OfxBitDepthFloat', mode=0, sign=1, pad=0, repeats=1, declared=0,
-          extra_params=None, note=''):
+          extra_params=None, note='', automatic=False):
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     n, h, w, c = src.shape
@@ -61,9 +61,12 @@ def write(out, name, src, exp, *, times=None, track=0, search=3.0, fill=3, toler
         times = list(range(1001, 1001 + n))
     spec = [w, h, c, n, sign, pad, 0, 0, mode, 0, 32, 0, warning, repeats, declared, scale]
     (d / 'case.txt').write_text(' '.join(map(str, spec)) + f'\nOfxFieldNone {depth}\n' + ' '.join(map(str, times)) + '\n')
-    (d / 'live.txt').write_text(f'{track} {search} {fill} {tolerance}\n')
-    if extra_params:
-        (d / 'params.json').write_text(json.dumps(extra_params) + '\n')
+    if extra_params is not None:
+        changes = ''.join(f'{key} {value}\n' for key, value in extra_params.items())
+        (d / 'controls.txt').write_text(f'{tolerance}\n' + changes)
+    else:
+        options = ' 2 0' if automatic else ''
+        (d / 'live.txt').write_text(f'{track} {search} {fill} {tolerance}{options}\n')
     for m in markers:
         (d / m).touch()
     np.asarray(src, np.float32).tofile(d / 'source.f32')
@@ -71,11 +74,93 @@ def write(out, name, src, exp, *, times=None, track=0, search=3.0, fill=3, toler
     return {'case': name, 'note': note}
 
 
+def aperture_cases(out):
+    """Known motion with partial or defocused film borders, and one manual corner."""
+    records = []
+    # Clip starts at a nonzero host time. The middle frame is the reference.
+    moves = [(4, -3), (-2, 1), (1, 3), (-3, -1), (2, 3), (-1, -4), (0, 0),
+             (1, -2), (-2, 1), (3, 2), (-1, 4), (2, -3), (-3, 2)]
+    for kind in ('cropped_left', 'cropped_right', 'soft_aperture', 'narrow_margin',
+                 'clean_aperture', 'changing_width', 'custom_margin'):
+        w, h = (640, 480) if kind.startswith('cropped') else (896, 672)
+        x = np.arange(w, dtype=float)[None, :]
+        y = np.arange(h, dtype=float)[:, None]
+        rng = np.random.default_rng(709)
+        source, expected = [], []
+        for dx, dy in moves:
+            u, v = x - dx, y - dy
+            # Detail inside the picture makes a wrong displacement visible.
+            if kind.startswith('cropped'):
+                patch = ((u < 85) if kind.endswith('left') else (u >= w - 85))
+                holes = patch & ((v < 95) | (v >= 358))
+                value = 0.26 + 0.53 * holes
+                value += (np.abs(u - w/2) < w*0.28) * 0.11 * np.cos(u/4) * np.sin(v/4)
+            elif kind in ('soft_aperture', 'clean_aperture'):
+                def ramp(z):
+                    return np.clip(0.5 + z / 10, 0, 1)
+                aperture = ramp(u-98) * ramp(v-69) * ramp(h-71-v)
+                detail = 0.11 * np.cos(u/5) * np.sin(v/5) * (u > 135) * (v > 105) * (v < h-110)
+                value = (0.25 + 0.32 * aperture + detail) ** 2
+                if kind == 'soft_aperture':
+                    value += rng.normal(0., 0.004, (h, w))
+            elif kind == 'changing_width':
+                # The emulsion margins move inwards on a damaged frame.
+                # Even when both walls move, the centre follows the picture.
+                pinch = (11 if len(source) in (3, 10) else -8 if len(source) == 7 else 0)
+                left, right = 52 + pinch, w - 50 - pinch
+                clear = (u < left - 19) | (u >= right + 14)
+                picture = (u >= left) & (u < right) & (v >= 31) & (v < h - 32)
+                detail = 0.12 * np.cos(u/5.) * np.sin(v/6.)
+                value = 0.12 + 0.6 * clear + picture * (0.36 + detail)
+                value += rng.normal(0., .001, (h, w))
+            elif kind == 'custom_margin':
+                # Printed grid too close to the margin for a complete reference patch.
+                aperture = (u >= 7) & (v >= 24) & (v < h-23)
+                value = 0.17 + 0.003 * np.sin(0.31*u + 0.21*v)
+                value += aperture * (0.36 + 0.15 * np.cos(u/5.) * np.sin(v/6.))
+            else:
+                aperture = (u >= 7) & (v >= 24) & (v < h-23)
+                value = 0.17 + rng.normal(0., 0.005, (h, w))
+                # Moving picture detail with no repeated sprocket-like grid.
+                detail = 0.15 * np.sin((u + v * 0.23) / 17 + rng.uniform(-3, 3)) * np.cos(v/31)
+                value += aperture * (0.36 + detail)
+            rgb = np.repeat(value[..., None], 3, axis=2).astype(np.float32)
+            source.append(rgb)
+            expected.append(shift_sinc(rgb, -dx, -dy))
+        settings = {}
+        note = 'known gate motion at factory settings'
+        if kind == 'custom_margin':
+            settings = {'track': 3, 'region1_x': 1, 'region1_y': 3.7, 'region1_size': 10, 'region1_mode': 1}
+            note = 'custom region touching the side and top of the scan'
+        records.append(write(out, 'live_' + kind, np.array(source), np.array(expected),
+                             extra_params=settings, tolerance=0.002, note=note))
+    return records
+
+
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     rec = []
     src, exp, moves = strip(360, 280, 16, 2)
+    # No overrides in the first case. The others exercise individual UI changes.
+    ref = moves[(len(moves) - 1) // 2]
+    for name, controls, fraction in [
+        ('factory', {}, (1, 1)),
+        ('horizontal', {'axes': 1}, (1, 0)),
+        ('vertical', {'axes': 2}, (0, 1)),
+        ('half_strength', {'strength': 0.5}, (0.5, 0.5)),
+        ('zero_strength', {'strength': 0}, (0, 0)),
+        ('custom_corner', {'track': 3, 'region1_x': 25, 'region1_y': 14.3, 'region1_size': 10,
+                           'region1_mode': 1}, (1, 1)),
+        ('custom_pair', {'track': 3, 'region1_x': 25, 'region1_y': 14.3, 'region1_size': 10,
+                         'region2_x': 83.33, 'region2_y': 85.71, 'region2_size': 10,
+                         'region2_mode': 1}, (1, 1)),
+        ('right_perfs_absent', {'track': 1, 'perf_side': 1}, (0, 0)),
+        ('edges_disabled', {'track': 0, 'edge_top': 0, 'edge_bottom': 0}, (1, 0)),
+    ]:
+        target = np.stack([shift_sinc(im, *shift) for im, shift in zip(src, (ref - moves) * fraction)])
+        rec.append(write(out, 'live_' + name, src, target, extra_params=controls,
+                         tolerance=0 if not any(fraction) else 0.007))
     for k in (1, 2, 3):
         rec.append(write(out, f'live_short_{k}', src[:k], exp[:k], note=f'{k}-frame clip'))
     order = np.arange(15, -1, -1)
@@ -138,6 +223,50 @@ def main():
     rec.append(write(out, 'live_half_alpha', rgba, e, note='alpha 0.5 everywhere'))
     # Bottom-up and padded buffers.
     rec.append(write(out, 'live_negative_stride', src, exp, sign=-1, pad=9, note='negative row bytes with padding'))
+    # A textured film margin leaves only one usable horizontal boundary.
+    # The automatic search is 12 px. A 17 px slip needs the wider search
+    # and an independent picture check, since no second edge can confirm it.
+    base = np.random.default_rng(41).uniform(0.27, 0.68, (360, 480, 1)).astype(np.float32).repeat(3, 2)
+    base[315:] *= 0.12
+    for name, at, jump, real in [('opening_slip', 0, -17, True), ('closing_slip', 12, 17, True),
+                                 ('false_border', 12, 17, False)]:
+        src = np.repeat(base[None], 13, axis=0)
+        src[at] = np.roll(base, jump, axis=0)
+        if jump < 0:
+            src[at, jump:] = 0.04
+        else:
+            src[at, :jump] = base[:jump]
+        if not real:
+            src[at, :290] = base[:290]
+        exp = src.copy()
+        if real:
+            exp[at] = shift_sinc(src[at], 0, -jump)
+        rec.append(write(out, 'live_' + name, src, exp, track=2, search=2.5, tolerance=0.005,
+                         automatic=True, note='Isolated picture slip' if real else 'Only the border moves'))
+    # A rigid aperture rocks around the frame centre. The middle image is level.
+    # Use an analytic target with texture, so ignoring rotation visibly fails.
+    w, h = 480, 360
+    y, x = np.mgrid[:h, :w] + 0.5
+    x -= w / 2
+    y -= h / 2
+
+    def tilted(angle):
+        u, v = x * np.cos(angle) - y * np.sin(angle), y * np.cos(angle) + x * np.sin(angle)
+        aperture = box(-185, 185, u - 0.5) * box(-135, 135, v - 0.5)
+        detail = 0.46 + 0.15 * np.cos(u / 4) + 0.10 * np.sin(v / 3)
+        # Add texture to the film base. A flat surround is digital padding.
+        base = 0.04 + 0.006 * np.cos(u * 0.81) * np.sin(v * 0.72)
+        rgb = (base + aperture * detail).astype(np.float32)
+        return np.stack([rgb, rgb, rgb, np.ones_like(rgb)], axis=2)
+
+    angles = np.linspace(-0.012, 0.012, 13)
+    rock = np.stack([tilted(angle) for angle in angles])
+    level = np.repeat(tilted(0)[None], len(rock), axis=0)
+    rec.append(write(out, 'live_rotation_rgba', rock, level, extra_params={'track': 0, 'correct_rotation': 1},
+                     tolerance=0.004, note='Correct Rotation holds the aperture level'))
+    rec.append(write(out, 'live_rotation_off_rgba', rock, rock, extra_params={'track': 0},
+                     tolerance=0.004, note='Rotation stays off by default'))
+    rec.extend(aperture_cases(out))
     (out / 'manifest.json').write_text(json.dumps(rec, indent=2) + '\n')
     print(f'wrote {len(rec)} live edge cases to {out}')
 
