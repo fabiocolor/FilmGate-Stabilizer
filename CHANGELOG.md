@@ -23,6 +23,8 @@ Fixed
 - Resolve Fusion could skip the last frame or try to read past the end of a clip.
 - Frame lines on Super 8 are no longer taken for extra perforations.
 - A false reading of partly cut-off perforations or frame lines is rejected.
+- A large vertical slip could cause a sideways jump. When both rows of
+  perforations agree on the new position, FilmGate uses it on both axes.
 - A soft aperture can be tracked against a uniform surround when several
   moving edges confirm its position.
 - Dark margins on both sides can hold the picture centre when the aperture

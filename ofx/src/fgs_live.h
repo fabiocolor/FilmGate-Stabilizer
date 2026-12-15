@@ -1934,7 +1934,7 @@ struct Reading {
   double holes = kNaN;
   bool fromLines = false, needsLines = false;
   double angle = kNaN;  // optional rotation correction (radians, positive CCW around frame centre)
-  bool pairedPerforations = false;  // two opposite perforation rows agree vertically
+  bool pairedPerforations = false;  // opposite rows agree on this axis after vertical alignment
   bool inRange = true;  // false for window positions beyond the start or end of the clip
   // Whether both independent estimates exist and agree with the value.
   bool supported() const { return std::isfinite(value) && std::isfinite(a) && std::isfinite(b); }
@@ -2291,6 +2291,7 @@ std::array<Reading, 2> readStrips(const G& g, const Strip& primary, const Strip&
           r[0].a = median(v1);
           r[0].b = median(v2);
           if (std::abs(r[0].a - r[0].b) > tolX) { r[0].value = kNaN; r[0].disagree = true; }
+          else r[0].pairedPerforations = true;
         } else {
           const int ym = (primary.y0 + primary.y1) / 2;
           std::vector<double> up, lo;
@@ -2986,6 +2987,15 @@ inline int wideSearch(int radius, int width) { return std::min(radius * 5 / 2, i
 // Over a wide search a lone edge can lock onto a nearby line, so resolveReading also wants the
 // frame before or after to agree with it.
 inline void takeWide(std::array<Reading, 2>& r, const std::array<Reading, 2>& wide, bool perf = false) {
+  // Horizontal hole templates depend on vertical alignment. A slip beyond the
+  // normal search can put both halves of one strip on the same wrong wall.
+  // If the wider search aligns both rows and they agree on both axes, use
+  // their horizontal position too. Keep an independently verified normal fit.
+  if (perf && r[0].supported() && !r[1].supported() &&
+      wide[0].pairedPerforations && wide[1].pairedPerforations) {
+    r[0] = wide[0];
+    r[0].wide = true;
+  }
   for (size_t a = 0; a < 2; ++a) {
     const Reading& w = wide[a];
     if (r[a].supported() || (!perf && std::isfinite(r[a].value)) || !std::isfinite(w.value) || w.disagree) continue;
