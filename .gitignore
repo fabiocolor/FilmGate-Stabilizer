@@ -14,4 +14,5 @@ media/
 *.mov
 *.mp4
 !assets/examples/*.mp4
+!assets/documentation/*.mp4
 ofx/build/
