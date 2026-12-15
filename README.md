@@ -8,9 +8,9 @@ Free, open-source OFX plugin that removes gate weave from overscanned film, for
 DaVinci Resolve, Nuke, Natron, DustBuster+ and other OFX hosts. Built for
 archives, educators and small restoration projects.
 
-![La muralla verde 35 mm trailer scan, original and stabilized, with a detail of the top edge](assets/examples/la-muralla-verde.webp)
+![FilmGate Stabilizer 1.4 in DaVinci Resolve](assets/documentation/demo-1.4.webp)
 
-[*La muralla verde*, 35 mm trailer — Track: Perforations. Full-quality MP4 (5 s)](assets/examples/la-muralla-verde.mp4)
+[Full-quality MP4 (1080p, 70 s)](assets/documentation/demo-1.4.mp4): Edit, Color and Fusion pages in DaVinci Resolve, then three reels before and after.
 
 It follows part of the film strip itself — the exposed frame edges by default,
 or the sprocket holes when the picture blends into the border — rather than
