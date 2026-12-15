@@ -1,6 +1,6 @@
 # FilmGate Stabilizer
 
-[![Version](https://img.shields.io/badge/version-1.4.0-blue?style=flat-square)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases)
+[![Version](https://img.shields.io/badge/version-1.5.0-blue?style=flat-square)](https://github.com/fabiocolor/FilmGate-Stabilizer/releases)
 [![Licence](https://img.shields.io/badge/licence-MIT-green?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=flat-square)](#install)
 
@@ -12,25 +12,25 @@ archives, educators and small restoration projects.
 
 [*La muralla verde*, 35 mm trailer — Track: Perforations. Full-quality MP4 (5 s)](assets/examples/la-muralla-verde.mp4)
 
-It follows part of the film strip itself — the exposed frame edges by default,
-or the sprocket holes when the picture blends into the border — rather than
-picture content, so camera pans, actors crossing the frame and grain do not
-fool it. Every frame is shifted back to the reference frame with a 32-lobe
-windowed-sinc filter that preserves grain and fine detail, with no zoom, crop
-or rotation.
+FilmGate follows the sprocket holes, frame lines or edges of the exposed
+picture. This keeps intentional camera movement in the shot. By default it
+shifts each frame back to the reference position with a 32-lobe windowed-sinc
+filter. It leaves the scan uncropped. You can also turn on **Correct Rotation**
+to reduce gate rock.
 
-Runs on the GPU (Apple Metal and NVIDIA CUDA) with a CPU fallback. Every
-backend produces matching results across machines.
+FilmGate supports Apple Metal, NVIDIA CUDA and CPU rendering.
 
 ## What's in it
 
 One effect does everything, with no separate analysis pass needed:
 
-- **Frame edges (default):** automatically finds the straight exposed-frame
-  edges on each side and ignores digital borders and picture movement.
-- **Perforations:** switch **Track** to **Perforations** for dark scenes where
-  the picture meets the border. It finds the repeating sprocket-hole strip and
-  ignores optical soundtracks and plain margins.
+- **Automatic (default):** follows the perforations when it can read them,
+  otherwise the frame edges. It starts from the middle of the clip, away from
+  splices.
+- **Frame edges:** finds the straight exposed-frame edges on each side and
+  ignores digital borders and picture movement.
+- **Perforations:** finds the repeating sprocket-hole strip and ignores optical
+  soundtracks and plain margins.
 - **Continuity and gap filling:** checks every frame against its neighbours to
   reject single-edge misreads while keeping real slips at splices, and bridges
   short unreadable gaps.
@@ -86,23 +86,20 @@ between frames. Settings: **Track** set to **Perforations**.
 
 Sources: [SOURCES.md](assets/examples/SOURCES.md) · [How these were measured](docs/EXAMPLES.md)
 
-> **New in 1.4.** Add FilmGate to an overscanned clip and play it — the plugin
-> now measures frame edges and perforations directly inside the host, adds a
-> **Status** line in DaVinci Resolve, supports linear-light and DustBuster+
-> packed 8/16-bit buffers, and fixes Linux Resolve plugin scanning and Windows
-> accented folder paths.
+> **New in 1.5.** Most shots should need no settings: FilmGate picks what to
+> follow, starts from the middle of the clip, and warns about black bars.
 > [Changelog](CHANGELOG.md) · [What was tested](docs/TESTED.md) · [UX issues](docs/UX_ISSUES.md)
 
 ## Install
 
-The installers are unsigned. I don't pay for an Apple Developer ID or a Windows
-code-signing certificate, so the first time you'll get a warning. This is how
-to get past it. Full details, manual installation and uninstalling are in
-[docs/INSTALL.md](docs/INSTALL.md).
+The macOS and Windows installers are unsigned. Check the download against
+`SHA256SUMS.txt` from the same release before opening it. The
+[installation guide](docs/INSTALL.md) covers OS warnings, manual installation
+and removal.
 
 Close your host application before installing, then reopen it.
 
-**macOS.** Download `FilmGateStabilizer-1.4.0-macos.zip` from the
+**macOS.** Download `FilmGateStabilizer-1.5.0-macos.zip` from the
 [releases page](https://github.com/fabiocolor/FilmGate-Stabilizer/releases),
 unzip it and open the `.pkg`. macOS will block it the first time:
 
@@ -112,19 +109,19 @@ unzip it and open the `.pkg`. macOS will block it the first time:
 Or remove the quarantine flag in Terminal and open it normally:
 
 ```sh
-xattr -dr com.apple.quarantine ~/Downloads/FilmGateStabilizer-1.4.0-macOS.pkg
+xattr -dr com.apple.quarantine ~/Downloads/FilmGateStabilizer-1.5.0-macOS.pkg
 ```
 
-**Windows.** Download `FilmGateStabilizer-1.4.0-windows-x64.exe` (or
-`FilmGateStabilizer-1.4.0-windows-x64.zip` and extract it) and run it. When
+**Windows.** Download `FilmGateStabilizer-1.5.0-windows-x64.exe` (or
+`FilmGateStabilizer-1.5.0-windows-x64.zip` and extract it) and run it. When
 SmartScreen says "Windows protected your PC", click **More info** → **Run
 anyway**. It needs administrator rights for the shared OFX folder.
 
 **Linux.**
 
 ```sh
-tar -xzf FilmGateStabilizer-1.4.0-linux-x86_64.tar.gz
-cd FilmGateStabilizer-1.4.0-linux-x86_64
+tar -xzf FilmGateStabilizer-1.5.0-linux-x86_64.tar.gz
+cd FilmGateStabilizer-1.5.0-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -134,9 +131,13 @@ The plugin goes in the standard OFX folder: `/Library/OFX/Plugins` (macOS),
 
 ## Use it
 
-1. Add **FabioColor → FilmGate Stabilizer** to the clip. Put it on the
-   full-resolution source, before any resize, crop, retime or dissolve.
-2. Play the clip.
+1. Check that the clip shows the full scan frame, with no black letterbox or
+   pillarbox bars. If it has bars, crop them off first. Crop only the added bars:
+   the dark border, frame lines and perforations are part of the film, and
+   FilmGate needs them.
+2. Add **FabioColor → FilmGate Stabilizer** to the clip. Put it on the
+   full-resolution source, before any resize, retime or dissolve.
+3. Play the clip.
 
 Most scans need nothing more. If something looks wrong:
 
@@ -149,19 +150,25 @@ Most scans need nothing more. If something looks wrong:
 - **One edge is not a real frame edge** (for example a door frame close to the
   border): turn that edge off in the **Edges** group.
 - **You want another frame's framing:** set **Reference Frame** to that frame.
+  Choose a clean one, away from splices.
+- **The picture slides along with the camera:** the scan probably shows no film
+  border. FilmGate can't help with this clip.
 
 ## Plugin controls
 
 | Control | What it does |
 | --- | --- |
 | Status (Resolve) | Read-only line showing what FilmGate follows on this clip, or why it leaves the clip unchanged. |
-| Track | **Frame Edges** follows the edges of the exposed frame. **Perforations** follows the sprocket holes. |
-| Perforation Side | Which side the perforations are on (**Left** or **Right**). |
+| Track | **Automatic** (default) follows the perforations or frame edges it can verify. When the picture frame moves vertically relative to the perforations, Automatic follows the verified picture edge. **Frame Edges** and **Perforations** force one or the other. |
+| Perforation Side | Which side the perforations are on, or Automatic. |
 | Correct | Horizontal and vertical, or one direction only. |
+| Correct Rotation | Off (default) or on: also removes small gate rotation. |
 | Search Range (%) | How far an edge may move from the reference frame, as a percentage of the frame width. |
-| Reference Frame | The frame whose position is kept. Every other frame is lined up with it. |
+| Reference | **Automatic** (default) works from the middle of the clip, away from the splices at its ends. **Choose Frame** uses the Reference Frame. |
+| Reference Frame | The frame whose position is kept. Every other frame is lined up with it. Changing it sets Reference to Choose Frame. |
 | **Edges** group | Left, Right, Top and Bottom Edge: turn off any edge that is not a real frame edge. |
-| **Advanced** group | Strength (animatable), Fill Gaps, Fill Exposed Edges and Resampling Lobes (2–32). |
+| **Custom Region** group | Where to look when Track is **Custom Region**: one or two boxes placed on a border, corner or perforation. |
+| **Advanced** group | Frame Line, Strength (animatable), Fill Gaps, Fill Exposed Edges and Resampling Lobes (2–32). |
 | **Tracking File (Optional)** | Leave empty for live tracking, or paste a path to a `FilmGateStabilizer.ofx.txt` from the [CLI analyzer](docs/ANALYZER.md). |
 
 Full details are in the [user guide](docs/USER_GUIDE.md).
@@ -169,18 +176,19 @@ Full details are in the [user guide](docs/USER_GUIDE.md).
 ## Limits
 
 - **Overscanned film required:** the scan must show at least one frame edge,
-  frame line or perforation strip. A clip cropped inside the picture passes
-  through unchanged.
+  frame line or perforation strip. A crop inside the picture can leave FilmGate
+  with nothing to follow or cause it to lock onto a straight line in the scene.
 - **Timeline shape in Resolve:** on Edit and Color, Resolve fits clips to the
   timeline before the plugin sees them. Set the timeline to the scan's size
   where you can so letterbox bars don't mask a cropped scan.
 - **Interlaced material:** hosts that send whole frames (such as Resolve) work;
   hosts that send separate fields require deinterlacing first.
-- **GPU backends:** Metal on macOS and CUDA on NVIDIA GPUs run in real time at
-  2K; systems without Metal or an NVIDIA GPU fall back to the CPU (~35 ms per
-  2K frame, ~330 ms at 4K on 16 cores). Use the render cache or proxies on CPU.
-- Tested on DaVinci Resolve Studio 21 (macOS, Windows, Linux), Nuke Indie 17
-  (macOS), Natron 2.5 (macOS, Linux) and DustBuster+ 15 (Windows). Premiere Pro
+- **Playback speed** depends on scan size, the amount of damage and the host.
+  FilmGate uses Metal on supported Macs and CUDA when the host supplies NVIDIA
+  image buffers. CPU rendering is available on all three platforms. For
+  smoother playback, cache the shot after you choose the settings.
+- See [host compatibility](docs/TESTED.md) for the versions and pages checked
+  in Resolve, Nuke Indie, Natron and DustBuster+. Premiere Pro
   and After Effects aren't supported since they don't load OFX plugins.
 
 The plugin writes a diagnostic log (edges found, per-frame shifts, GPU path,
@@ -200,14 +208,14 @@ CI service; releases are built and checked locally.
 
 ## Support
 
-FilmGate Stabilizer is free and open source, and I make it in my own time. If
-it saves you work, you can support it on [Ko-fi](https://ko-fi.com/fabiocolor).
-Contributions, bug reports and test footage are welcome too.
+FilmGate Stabilizer is free and open source. You can support development on
+[Ko-fi](https://ko-fi.com/fabiocolor), report a bug or contribute a fix.
 
 - Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 - Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Release notes](docs/RELEASE_NOTES.md)
 
-Results from hosts, systems and GPUs I haven't tested are very welcome.
+If you report a compatibility issue, include the host version, operating system,
+GPU and scan dimensions.
 
 ## Licence
 

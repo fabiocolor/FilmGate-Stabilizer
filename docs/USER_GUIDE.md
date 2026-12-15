@@ -15,8 +15,8 @@ the strip moves together: the picture, the frame line and the perforations.
 FilmGate Stabilizer follows part of the film itself, not the picture content,
 and moves each frame back to where it sat on the reference frame.
 
-When the plugin starts on a clip, it looks at the reference frame and a few
-frames near it:
+When the plugin starts on a clip, it looks at the middle of the clip and a few
+frames around it (or at the Reference Frame you choose, and frames near it):
 
 - **Frame Edges.** On each side it finds the edge of the exposed frame: the
   transition from the picture to the dark or clear border around it. An edge has
@@ -26,6 +26,23 @@ frames near it:
 - **Perforations.** It finds the strip of sprocket holes on the chosen side: the
   columns whose pattern of holes repeats on every frame. A soundtrack or a plain
   margin does not repeat, so it is not used.
+- **Frame lines.** On perforated film, Automatic also looks for the frame lines:
+  the thin dark or light bands between frames, running straight across the
+  film. Two of them count only when they sit one or a few perforations apart,
+  on either side of the picture, and turn up again where the holes put them on
+  the other frames. In some prints the picture was printed out of step with the
+  holes, so it moves up and down against them. The frame lines move with the
+  picture, so Automatic can hold the picture by them vertically. On a dark
+  frame where the lines disappear, it uses the holes and the distance from
+  the holes to the lines on nearby frames. For sideways movement it usually
+  follows the holes. If a row of holes meets the picture edge and both move
+  with the opposite edge, that opposite edge can give a cleaner reading.
+
+The reference frame should be an ordinary frame. If it is a splice, a leader
+frame or a torn frame (the other frames near it agree with each other but all
+sit well away from it, or its holes look unlike theirs), the plugin measures
+against an ordinary frame next to it instead, and the picture is held where the
+ordinary frames sit.
 
 Then, on every frame, it measures the same edges or holes and works out how far
 the film has moved. It also checks each frame against the frames around it:
@@ -41,13 +58,22 @@ the film has moved. It also checks each frame against the frames around it:
 - A frame that cannot be read, such as a splice or a black frame, takes its
   position from the frames around it (**Fill Gaps**).
 
-The correction is a horizontal and vertical shift with a 32-lobe windowed-sinc
-filter, which keeps grain and fine detail. The plugin never zooms, crops or
-rotates.
+The default correction shifts the frame horizontally and vertically with a
+32-lobe windowed-sinc filter. FilmGate leaves the scan uncropped. Turn on
+**Correct Rotation** to correct small changes in angle as well.
 
 ## Adding the plugin
 
-Add **FilmGate Stabilizer** (group **FabioColor**) to the clip.
+**First, check for black bars.** Work on the full scan frame, square or
+landscape, with no letterbox or pillarbox. Bars added around the scan skew the
+detection: the plugin can take the edge of a bar, which never moves, for the
+edge of the film. Crop the bars off before the plugin, or export the scan again
+without them. Hiding them after the plugin doesn't help. Crop only
+the added bars: the dark border, the frame lines and the perforations are part
+of the film and must stay. The plugin shows **Black bars detected** when it sees
+bars on opposite sides of the image.
+
+Then add **FilmGate Stabilizer** (group **FabioColor**) to the clip.
 
 - **DaVinci Resolve:** Effects → OpenFX → FabioColor, on the Edit, Color or
   Fusion page.
@@ -60,28 +86,48 @@ you can. On the Edit and Color pages Resolve gives the plugin the clip already
 fitted to the timeline, so a scan with another shape arrives with black bars
 around it, and a smaller timeline means less detail to measure. In Fusion, if you add optical flow after the plugin, turn on
 **Clamp Edges** on TimeStretcher. The scan must show some part of the film
-outside the picture, such as a frame edge, frame line or perforation. If the scan has been cropped inside the picture on every side, use the overscanned source.
+outside the picture: the frame edge, the frame line or the perforations. A thin
+sliver on one side is enough. Don't use the plugin on a transfer cropped to the
+picture, including one inside letterbox or pillarbox bars added digitally; use
+the overscanned source. Straight lines in the picture (a door frame, a window, a
+horizon) can otherwise pass for frame edges, and the plugin would follow the
+camera instead of the film.
 
 ## Controls
 
-The main controls are the only ones most scans need. The **Edges** and **Advanced** groups are closed by default.
+The main controls are the only ones most scans need. The **Edges**, **Custom Region** and **Advanced** groups are closed by default.
 
 **Status** (DaVinci Resolve only). What the plugin is following on this clip, for
 example *Following all 4 edges* or *Following left perforations*, or why it
 leaves the clip as it is, for example *No frame edge found*. It updates after a
 frame is shown. Resolve does not display plugin messages anywhere else, so look
-here first when nothing seems to change.
+here first when nothing seems to change. *Black bars detected: crop them* comes
+before any other message.
 
-**Track.** **Frame Edges** (default) follows the edges of the exposed frame.
-**Perforations** follows the sprocket holes. Use it when the picture runs into
-the border, in dark scenes, or when the perforations are clearer than the frame
-edges.
+**Track.** **Automatic** (default) follows the perforations when it finds a
+clear row of holes on either side, and otherwise the frame edges. On perforated
+film it holds the picture vertically by the frame lines when it finds them. If
+there are none and the picture frame moves up and down against steady
+perforations near the reference, it follows the top and bottom of the picture
+instead, and says so. When a hole and the adjacent picture edge are hard
+to tell apart, Automatic checks the opposite picture edge as well.
+**Frame Edges** follows the exposed frame. **Perforations** follows the
+sprocket holes. Use it when the picture runs
+into the border, in dark scenes, or when you want the film strip itself held
+still even where the picture frame moves inside it. **Custom Region** follows
+1 or 2 user-placed regions on any visible film border, aperture corner or
+perforation (open the **Custom Region** group to place them).
 
-**Perforation Side.** Left or right, in Perforations mode.
+**Perforation Side.** Left, right or Automatic (default), which picks the side
+whose holes read consistently. When both sides carry matching perforations,
+Automatic uses both rows together.
 
 **Correct.** Horizontal and vertical (default), or one direction only. Use one
 direction when the film does not weave in the other: there is then nothing to
 gain from correcting it, only measurement noise to add.
+
+**Correct Rotation.** Off (default) or On. Removes small gate rock/tilt using
+matching perforation rows, frame edges, or two custom regions.
 
 **Search Range (%).** How far an edge may move from its place on the reference
 frame, as a percentage of the frame width. The default, 2.5%, is about 50 pixels
@@ -89,9 +135,26 @@ on a 2K scan. Raise it for prints that jump a lot, such as the Ellis Island
 example (5%). A very large range lets the plugin consider more of the picture,
 so raise it only as far as needed.
 
+**Reference.** **Automatic** (default) works from the middle of the clip. Splices
+are usually at the ends, and a splice makes the film harder to find. It also
+tries several frames around the middle, and sets one aside when it disagrees
+with the rest, as at a splice in the middle of a shot. The picture is held
+where the frame it settles on sits. **Choose Frame** uses the Reference Frame.
+
 **Reference Frame.** The frame whose position is kept. Every other frame is lined
-up with it. A frame number outside the clip means the first frame. Choose a frame
-where the edges are clearly visible and the framing is the one you want.
+up with it. Changing it sets Reference to Choose Frame. Pick a clean frame away
+from splices, with clearly visible edges and the framing you want: the middle of
+the shot is usually best. A frame number outside the clip means the first frame.
+
+Use the plugin on one shot at a time. If the clip is a whole reel, or Fusion
+gives the plugin the whole media file, the middle may be in another shot: choose
+a frame in the middle of yours.
+
+**Projects saved in 1.4.** FilmGate uses an existing nonzero reference
+frame number. If the number was 0, **Automatic** selects a reference near
+the middle. To use frame 0 again, select **Choose Frame** and set
+**Reference Frame** to 0. Compare a few frames with your approved render,
+especially around splices. The live tracker has changed since 1.4.
 
 ### Edges group
 
@@ -100,7 +163,31 @@ An edge the plugin cannot find is skipped by itself. Turn an edge off if it is
 not a real frame edge, for example a door frame or a horizon close to the
 border.
 
+### Custom Region group
+
+Used when **Track** is set to **Custom Region**.
+
+**Region 1 X / Y / Size (%) and Type.** Places a tracking box on any visible
+film border, aperture corner, or perforation (0 = left/top, 100 = right/bottom).
+**Automatic** detects whether the region sits on a 2-D corner/hole or a 1-D
+horizontal/vertical edge; any axis not covered by a 1-D region automatically
+falls back to frame edges.
+
+**Region 2 (Off / Automatic / Type) and X / Y / Size (%).** Optional second
+tracking region. Placing Region 1 and Region 2 on opposite borders (for example
+top and bottom) holds their midpoint even across aperture-height changes, and
+enables 2-point rotation when **Correct Rotation** is On.
+
+If a region touches the edge of the scan, FilmGate uses the part that
+remains visible as the film moves. Place the box around a distinct feature.
+If the feature itself leaves the scan, choose another one or add a second
+region on the opposite side.
+
 ### Advanced group
+
+**Frame Line.** On perforated film, chooses whether to follow **Automatic (Both)**
+frame dividers, **Upper Only**, or **Lower Only**. Use Upper Only or Lower Only
+when a cement splice or tear hits one divider.
 
 **Strength.** How much of the measured movement is removed, from 0 to 1. It can
 be animated.
@@ -120,8 +207,9 @@ default, 32, keeps the most detail.
 
 Leave it empty. It is for a tracking file written by
 the [command-line analyzer](ANALYZER.md); when one is chosen, it replaces the
-plugin's own measurement. Resolve shows this as a text box without a Browse
-button: paste the full path of the file. **Find Tracking Frame → Match by Image** needs at least two
+plugin's own measurement. In Resolve, paste the full path into **Tracking
+File**. Some versions also show a **Browse** button.
+**Find Tracking Frame → Match by Image** needs at least two
 readable gate edges; for footage with only one, choose **Use Frame Numbers**.
 
 ## When the result is not steady
@@ -133,21 +221,42 @@ readable gate edges; for footage with only one, choose **Use Frame Numbers**.
 | Small extra movement in a direction that did not weave | Correct: the other direction only |
 | The frame follows something in the picture | Turn off the edge next to it (Edges group), or use Perforations |
 | The framing is not the one you want | Choose another Reference Frame |
+| Black letterbox or pillarbox bars around the scan | Crop the bars off before the plugin; keep the film's own border |
+| The scan shows no film border, only the picture (or the picture inside black bars) | Nothing to lock onto: don't use the plugin on this clip |
 | Nothing changes at all (Resolve) | Read **Status** at the top of the controls |
-| Status names edges, but the picture still weaves (Resolve) | The clip may be fitted into a timeline of another shape, and the plugin is following Resolve's black bars. Match the timeline to the scan, turn off those edges, or use Perforations |
+| Status names edges, but the picture still weaves (Resolve) | Match the timeline to the scan. Disable any edge that belongs to the picture or use Perforations if the holes are visible |
 | A scan that was already steady moves very slightly | Measurement has a floor of about a tenth of a pixel. Lower **Strength**, correct one direction only, or leave such scans without the plugin |
 
 ## Messages
 
-Resolve shows these in **Status**. Nuke and Natron show them on the node.
+Resolve shows a short form of these in **Status**. Nuke and Natron show them on the node.
 
+- **Black bars detected.** The image has letterbox or pillarbox bars. Crop them
+  off before the plugin, but keep the film's own edges, frame lines and
+  perforations. Until then the result may be wrong. This message comes before
+  any other.
 - **No frame edge found.** Turn on more edges, choose another reference frame,
   or track the perforations. The clip passes through unchanged.
 - **No left (right, top, bottom) frame edge found; the other edges are used.**
   The clip is still corrected with the remaining edges. In Resolve, Status shows
   the edges in use, for example *Following right edge*.
-- **No perforations found on the left (right) side.** Choose the other side, or
+- **No perforations found (on the left or right side).** Choose the other side, or
   track the frame edges.
+- **No frame edge clear enough to follow for sideways (vertical) movement, so
+  it is left as it is.** The only "edge" on that axis fades or disappears on
+  frames near the reference, which usually means it is a line in the picture.
+  If the film does move in that direction, try Track: Perforations or another
+  Reference Frame. If the scan shows no film border at all, the plugin cannot
+  help with it.
+- **The picture frame moves relative to the perforations (vertical), so that
+  direction follows the frame lines (or the frame edges).** Near the reference
+  frame, the picture moved up and down against the holes, so Automatic holds
+  the picture in that direction. To hold the perforations instead, set Track to
+  Perforations.
+- **The picture frame moves relative to the perforations; the perforations are
+  held.** FilmGate has a more dependable reading from the holes. A soundtrack
+  or a line in the picture can look like a frame edge. To hold the picture
+  frame instead, set **Track** to **Frame Edges**.
 - **Tracking file not found.** Check the path. Folder names with accents and
   spaces work.
 - **Interlaced: deinterlace first.** The host sent separate fields. Deinterlace
@@ -156,18 +265,17 @@ Resolve shows these in **Status**. Nuke and Natron show them on the node.
 
 ## Speed
 
-The first frame takes longer: the plugin reads the reference frame and a few
-frames near it to find the edges. After that, each frame reads only the thin
-strips around the edges or holes, plus the frames next to it for the checks
-described above; measurements are kept, so normal playback reads each frame
-once. The picture is moved on the GPU (Metal on macOS, CUDA on NVIDIA) or on the
-CPU.
+The first frame can take longer while FilmGate finds the gate in a few
+sample frames. It then measures strips along the edges or perforations and
+checks nearby frames when a reading is uncertain. Changing the tracking
+settings, moving the reference or changing the input can repeat that setup.
 
-Without Metal or an NVIDIA GPU, the shift runs on the CPU. On a 16-core computer
-that takes about 35 ms per frame at 2K and about a third of a second at 4K, so 4K
-does not play in real time. Use Resolve's render cache or proxies while you work,
-or lower **Resampling Lobes**. With proxies the plugin measures the smaller
-picture, so the preview can differ slightly from the full-resolution render.
+FilmGate can use Metal on macOS or CUDA when the host supplies NVIDIA image
+buffers. Other hosts use the CPU. A large scan, a wide search or frequent gaps
+can make playback slower. For a smoother preview, use the host’s render cache
+or reduce **Resampling Lobes**. Restore **32** for the final render. When using
+proxies, check the full-resolution image before export. A thin edge or a small
+perforation can disappear in the proxy.
 
 ## Plugin log
 

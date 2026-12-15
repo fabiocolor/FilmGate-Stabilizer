@@ -2,6 +2,16 @@
 // windowed-sinc shift. Host independent, so the test host drives exactly this code.
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <future>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -415,40 +425,112 @@ inline int reflect101(int i, int n) {
   return i;
 }
 
-template <class F> void parallel(int count, F f) {
-  const int threads = std::max(1, std::min<int>(32, int(std::thread::hardware_concurrency())));
-  if (threads == 1 || count < 64) { f(0, count); return; }
-  std::vector<std::thread> pool;
-  const int chunk = (count + threads - 1) / threads;
-  for (int i = 0; i < threads; ++i) {
-    const int a = i * chunk, b = std::min(count, a + chunk);
-    if (a < b) pool.emplace_back([=] { f(a, b); });
+// Some hosts already have one render thread per frame. Let those threads
+// participate and cap additional helpers across all instances. A render never
+// waits for a slot, and all work finishes before returning to the host.
+inline std::atomic<int> activeWorkers{0};
+struct WorkerSlots {
+  int count = 1;
+  explicit WorkerSlots(int limit) {
+    int busy = activeWorkers.load(std::memory_order_relaxed);
+    do {
+      count = std::max(1, limit - busy);
+    } while (!activeWorkers.compare_exchange_weak(busy, busy + count, std::memory_order_relaxed));
   }
-  for (auto& t : pool) t.join();
+  ~WorkerSlots() { activeWorkers.fetch_sub(count, std::memory_order_relaxed); }
+};
+
+template <class F> void parallel(int count, F f, int minimum = 64) {
+  if (count < minimum) { f(0, count); return; }
+  static const int limit = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
+  WorkerSlots slots(std::min(limit, count));
+  if (slots.count == 1) { f(0, count); return; }
+  std::vector<std::future<void>> jobs;
+  const int chunk = (count + slots.count - 1) / slots.count;
+  int start = 0;
+  for (; start + chunk < count; start += chunk) {
+    try {
+      jobs.push_back(std::async(std::launch::async, f, start, start + chunk));
+    } catch (const std::system_error&) {
+      break;  // A host thread can finish any unassigned rows.
+    }
+  }
+  f(start, count);
+  for (auto& job : jobs) job.get();
 }
 
-#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__)
-#define GATELOCK_CLONES __attribute__((target_clones("arch=x86-64-v3", "default")))
+// Keep a block of sums in registers through all taps. Interleaving several
+// independent accumulations preserves the exact order of every pixel's sum.
+#if !defined(FGS_DISABLE_SIMD) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(_MSC_VER)
+inline bool canFilterAVX2() {
+  static const bool supported = [] {
+    int regs[4];
+    __cpuid(regs, 1);
+    if ((regs[2] & 0x18000000) != 0x18000000 || (_xgetbv(0) & 6) != 6) return false;
+    __cpuidex(regs, 7, 0);
+    return (regs[1] & (1 << 5)) != 0;
+  }();
+  return supported;
+}
+#define FGS_AVX2 __declspec(noinline)
 #else
-#define GATELOCK_CLONES
+// Check OS support for saving the YMM registers as well as the CPU flag.
+// No compiler runtime CPU dispatch symbols are needed in the shared module.
+__attribute__((target("xsave"))) inline bool hasYmmState() { return (_xgetbv(0) & 6) == 6; }
+inline bool canFilterAVX2() {
+  static const bool supported = [] {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d) || (c & 0x18000000u) != 0x18000000u || !hasYmmState()) return false;
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & bit_AVX2) != 0;
+  }();
+  return supported;
+}
+#define FGS_AVX2 __attribute__((target("avx2"), noinline))
+#endif
+
+template <bool Horizontal>
+FGS_AVX2 inline int filterBlocks(const float* const* rows, const float* k, int count, int n, float* out) {
+  int x = 0;
+  for (; x + 64 <= n; x += 64) {
+    __m256 sum[8]{};
+    for (int j = 0; j < count; ++j) {
+      const __m256 wk = _mm256_set1_ps(k[j]);
+      const float* p = (Horizontal ? rows[0] + j : rows[j]) + x;
+      for (int b = 0; b < 8; ++b)
+        sum[b] = _mm256_add_ps(sum[b], _mm256_mul_ps(wk, _mm256_loadu_ps(p + 8 * b)));
+    }
+    for (int b = 0; b < 8; ++b) _mm256_storeu_ps(out + x + 8 * b, sum[b]);
+  }
+  return x;
+}
+#undef FGS_AVX2
+#else
+inline bool canFilterAVX2() { return false; }
+template <bool>
+inline int filterBlocks(const float* const*, const float*, int, int, float*) { return 0; }
 #endif
 
 // out[x] = sum_k taps[k] * in[x + k], for x in [0, n).
-GATELOCK_CLONES inline void filterRow(const float* in, const float* k, int count, int n, float* out) {
-  for (int x = 0; x < n; ++x) out[x] = 0.f;
+inline void filterRow(const float* in, const float* k, int count, int n, float* out) {
+  const int first = canFilterAVX2() ? filterBlocks<true>(&in, k, count, n, out) : 0;
+  if (first == n) return;
+  for (int x = first; x < n; ++x) out[x] = 0.f;
   for (int j = 0; j < count; ++j) {
     const float wk = k[j];
     const float* p = in + j;
-    for (int x = 0; x < n; ++x) out[x] += wk * p[x];
+    for (int x = first; x < n; ++x) out[x] += wk * p[x];
   }
 }
 // out[x] = sum_k taps[k] * rows[k][x], for x in [0, n).
-GATELOCK_CLONES inline void filterColumns(const float* const* rows, const float* k, int count, int n, float* out) {
-  for (int x = 0; x < n; ++x) out[x] = 0.f;
+inline void filterColumns(const float* const* rows, const float* k, int count, int n, float* out) {
+  const int first = canFilterAVX2() ? filterBlocks<false>(rows, k, count, n, out) : 0;
+  if (first == n) return;
+  for (int x = first; x < n; ++x) out[x] = 0.f;
   for (int j = 0; j < count; ++j) {
     const float wk = k[j];
     const float* p = rows[j];
-    for (int x = 0; x < n; ++x) out[x] += wk * p[x];
+    for (int x = first; x < n; ++x) out[x] += wk * p[x];
   }
 }
 
@@ -463,6 +545,80 @@ void shiftInto(SrcRow srcRow, DstRow dstRow, int w, int h, int channels, int col
   const long ix = long(std::floor(dx)), iy = long(std::floor(dy));
   const auto kx = taps(dx - double(ix), L), ky = taps(dy - double(iy), L);
   const int planes = colour + (channels == 4 && !coverageAlpha ? 1 : 0);
+  // A stripe needs only the rows that overlap the current vertical filter.
+  // This also lets horizontal-only and integer shifts skip a complete pass.
+  // Keep the full intermediate below when source and destination overlap.
+  const auto extent = [&](auto row) {
+    const auto a = reinterpret_cast<uintptr_t>(row(0)), b = reinterpret_cast<uintptr_t>(row(h - 1));
+    return std::make_pair(std::min(a, b), std::max(a, b) + size_t(w) * channels * sizeof(float));
+  };
+  if (w <= 0 || h <= 0) return;
+  const auto src = extent(srcRow), dst = extent(dstRow);
+  if (src.second <= dst.first || dst.second <= src.first) {
+    const bool integerX = dx == double(ix), integerY = dy == double(iy);
+    const int left = int(std::clamp<long>(ix, 0, w)), right = int(std::clamp<long>(ix + w, 0, w));
+    constexpr int stripe = 128;
+    const int blocks = (w + stripe - 1) / stripe;
+    parallel(blocks, [&](int a, int b) {
+      std::vector<float> ring(integerX || integerY ? 0 : size_t(taps2) * stripe * channels);
+      std::vector<float> padded(integerX ? 0 : (stripe + taps2) * channels);
+      std::vector<const float*> cols(static_cast<size_t>(taps2)), rows(size_t(taps2) * 2);
+      for (int block = a; block < b; ++block) {
+        const int from = block * stripe, to = std::min(from + stripe, w);
+        const int first = std::clamp(left, from, to), end = std::clamp(right, from, to);
+        const int n = (end - first) * channels;
+        auto horizontal = [&](int y, float* dest) {
+          const float* row = srcRow(y);
+          const int lo = int(first - ix) - L, hi = lo + end - first + taps2 - 1;
+          const float* start;
+          if (lo < 0 || hi > w) {
+            for (int x = lo; x < hi; ++x)
+              std::copy_n(row + size_t(reflect101(x, w)) * channels, channels, padded.data() + (x - lo) * channels);
+            start = padded.data();
+          } else start = row + size_t(lo) * channels;
+          for (int j = 0; j < taps2; ++j) cols[size_t(j)] = start + j * channels;
+          filterColumns(cols.data(), kx.data(), taps2, n, dest);
+        };
+        int head = 0;
+        bool primed = false;
+        for (int y = 0; y < h; ++y) {
+          float* out = dstRow(y);
+          const long sy = y - iy;
+          const bool inside = n && sy >= 0 && sy < h;
+          if (!inside) std::fill(out + from * channels, out + to * channels, 0.f);
+          else {
+            std::fill(out + from * channels, out + first * channels, 0.f);
+            std::fill(out + end * channels, out + to * channels, 0.f);
+            float* d = out + first * channels;
+            if (integerX) {
+              const size_t offset = size_t(first - ix) * channels;
+              if (integerY) std::copy_n(srcRow(int(sy)) + offset, n, d);
+              else {
+                for (int j = 0; j < taps2; ++j)
+                  rows[size_t(j)] = srcRow(reflect101(int(sy) - L + j, h)) + offset;
+                filterColumns(rows.data(), ky.data(), taps2, n, d);
+              }
+            } else if (integerY) horizontal(int(sy), d);
+            else {
+              for (int j = primed ? taps2 - 1 : 0; j < taps2; ++j) {
+                const int slot = (head + j) % taps2;
+                float* r = ring.data() + size_t(slot) * n;
+                horizontal(reflect101(int(sy) - L + j, h), r);
+                rows[size_t(slot)] = rows[size_t(slot + taps2)] = r;
+              }
+              filterColumns(rows.data() + head, ky.data(), taps2, n, d);
+              primed = true;
+              head = (head + 1) % taps2;
+            }
+          }
+          if (channels == 4 && coverageAlpha)
+            for (int x = from; x < to; ++x)
+              out[size_t(x) * channels + 3] = opaqueBorder || (inside && x >= first && x < end) ? 1.f : 0.f;
+        }
+      }
+    }, 4);
+    return;
+  }
   std::vector<float> mid(size_t(planes) * w * h);
   // Horizontal, into planar rows in source column coordinates.
   parallel(h * planes, [&](int a, int b) {

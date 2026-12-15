@@ -1,5 +1,54 @@
 # Host compatibility
 
+## Version 1.5.0 (unreleased)
+
+These checks used the release candidate with the default settings unless a
+control is named. The tests used overscans with visible film borders.
+
+| System | Host | What was checked |
+| --- | --- | --- |
+| Windows x64 | DaVinci Resolve Studio 21.2.1.7 | Fusion exported 24 film shots and a black-bars test, once with FilmGate bypassed and once with it enabled. All 50 ProRes 422 HQ exports matched the source dimensions, rate, duration and frame count, covering 2,880 frames in each pass. |
+| Windows x64 | Resolve Edit and Color | Edit rendered the steam-whistle scan. All 120 decoded frames matched Fusion. Color rendered Ellis Island and a 2048 × 1556 scan with two rows of perforations. The two pages agreed on framing. Some 10-bit samples differed by up to three levels. A second Color render of Ellis Island matched the first exactly. |
+| macOS, Apple silicon | Nuke Indie 17.1v2 | Metal rendered the steam-whistle scan and a 16 mm night scene at their original sizes. Both tests compared 24 frames with FilmGate bypassed and enabled. |
+| Linux x86-64 | Natron 2.5.0 | The renderer completed both 24-frame tests and a 120-frame night scene at 2368 × 1712, then exited normally. The node editor also ran manual edge, perforation, reference, two-region and rotation controls. |
+
+### What changed on the scans
+
+- Resolve reported **Correcting horizontal only** on the steam-whistle shot and
+  **Correcting vertical only** on Ellis Island. The available edges supported
+  one direction on each scan.
+- On two 96-frame shots with fixed scanner borders, the standard deviation of
+  the top picture edge fell from 1.59 to 0.43 pixels and from 1.66 to 0.55 pixels.
+- Setting a 1440 × 1080 scan on a 1920 × 1080 timeline produced the **Black bars
+  detected** warning on the Edit page. Matching the timeline to the scan let
+  FilmGate follow the film edge.
+- On the 120-frame night shot in Natron, movement of the right picture edge
+  fell from 4.10 to 0.63 pixels at the 95th percentile over 119 frame pairs.
+
+### Projects saved in 1.4
+
+Resolve reopened three timelines saved in 1.4. A saved tracking file reproduced
+all 120 frames exactly. The live tracker retained a reference frame of 27.
+An old reference value of zero now selects **Automatic**, which can change
+framing. To hold the first frame again, use **Choose Frame** and enter its
+number. Check a few frames around splices before replacing a previous render.
+
+### Automated and installation checks
+
+The CPU tests passed 166 scenarios on Windows, Linux and Apple silicon. The
+Intel Mac build passed the same set under Rosetta. CUDA on Windows and Metal
+on Apple silicon each passed 150 GPU scenarios, including a 6221 × 4704
+render. The Linux CPU suite also passed with AddressSanitizer and
+UndefinedBehaviorSanitizer enabled.
+
+The Linux installer passed a clean install and an upgrade from 1.4 in separate
+plugin directories. The Windows and macOS packages were unpacked and their
+plugins checked against the tested builds. Full installer runs on those two
+systems remain unverified for 1.5.
+
+Resolve on macOS and Linux, DustBuster+ and physical Intel Mac hardware have
+not been verified with this version. Earlier host checks are listed below.
+
 ## Version 1.4.0
 
 The macOS, Windows x64 and Linux x86-64 installers were checked on a clean installation and as an upgrade from 1.3.

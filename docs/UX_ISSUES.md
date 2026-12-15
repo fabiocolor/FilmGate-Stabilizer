@@ -10,7 +10,7 @@ each one, and how the fix was checked. Newest first.
 | 3 | A tracking file in a folder with accented letters "cannot be found" | Windows | Fixed |
 | 4 | Status shows text from an earlier session or flips while scrubbing | Resolve | Fixed |
 | 5 | A clip whose shape differs from the timeline is not corrected | Resolve Edit and Color pages | Documented |
-| 6 | No Browse button for the tracking file | Resolve | Documented |
+| 6 | Tracking file path entry varies by page | Resolve | Documented |
 | 7 | An already steady scan moves very slightly | All hosts | Documented |
 | 8 | Proxy playback looks slightly different from the render | Resolve | Documented |
 | 9 | 4K does not play in real time | Computers without Metal or an NVIDIA GPU | Documented |
@@ -66,19 +66,17 @@ plugin follows changes, never per frame.
 
 ## 5. Clips of another shape than the timeline
 
-On the Edit and Color pages Resolve gives the plugin the clip already fitted to
-the timeline. A picture-only crop in a 1440 × 1080 timeline arrived with black
-bars, and the plugin followed those bars, which never move. Where the scan has
-real frame edges, the plugin takes the edges nearest the picture, so the bars
-only win when nothing else is visible.
-
-**Advice in the user guide:** set the timeline to the scan's size, check Status,
-turn off edges that are not the film's, or use Perforations.
+Resolve fits the scan to the timeline before FilmGate sees it on the Edit and
+Color pages. A different aspect ratio can add fixed black bars around the film.
+In 1.5, **Status** warns when it detects bars on opposite sides. Match the
+timeline to the scan or remove the digital padding before applying FilmGate.
+Keep the film's own borders and perforations visible.
 
 ## 6. Tracking file path in Resolve
 
-Resolve shows the file parameter as a text box without a Browse button. The user
-guide says to paste the full path.
+The available file controls vary by page and version. Resolve Studio 21.2.1.7
+shows a **Browse** button in Fusion. You can also paste the full file path into
+**Tracking File**.
 
 ## 7. Steady scans
 
@@ -95,8 +93,9 @@ render uses the full-size picture.
 
 ## 9. CPU speed
 
-The CPU shift takes about 35 ms per frame at 2K and about 330 ms at 4K on 16 cores.
-The user guide suggests the render cache, proxies or fewer resampling lobes.
+Some 4K scans play below the timeline frame rate. FilmGate 1.5 filters narrow
+strips of the image and limits CPU workers across simultaneous renders.
+The [user guide](USER_GUIDE.md#speed) explains how to cache a preview.
 
 ## 10. Interlaced material
 

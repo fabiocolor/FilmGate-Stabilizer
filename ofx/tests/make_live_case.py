@@ -1,6 +1,6 @@
 """Synthetic film case with known weave for the plugin's live tracking, in the scenario format.
 
-python3 ofx/tests/make_live_case.py NEW_DIR [edges|perforations] [rgb|rgba]
+python3 ofx/tests/make_live_case.py NEW_DIR [edges|perforations][-middle|-saved] [rgb|rgba]
 Frames: fixed scanner border, film base with perforations, dark frame surround and a picture
 whose content changes every frame. The film moves by a known amount; expected.f32 is the
 source moved back with the reference renderer, so a perfect measurement reproduces it.
@@ -38,12 +38,17 @@ rng = np.random.default_rng(5)
 # About 0.5% of the width either way, a strong but realistic weave.
 moves = [(0.0, 0.0)] + [tuple(rng.uniform(-2, 2, 2)) for _ in range(n - 1)]
 src = np.stack([frame(w, h, dx, dy, rng) for dx, dy in moves])
-exp = np.stack([shift_sinc(f, -dx, -dy) for f, (dx, dy) in zip(src, moves)])
+# -middle: Reference: Automatic, which holds the framing of the middle frame.
+middle = mode.endswith('-middle')
+# -saved: a 1.4 project with its own Reference Frame and no Reference setting.
+saved = mode.endswith('-saved')
+rx, ry = moves[(n - 1) // 2] if middle else moves[3] if saved else (0.0, 0.0)
+exp = np.stack([shift_sinc(f, rx - dx, ry - dy) for f, (dx, dy) in zip(src, moves)])
 if rgba:
     src = np.stack([with_alpha(f) for f in src]); exp = np.stack([with_alpha(f) for f in exp])
 src.tofile(out / 'source.f32'); exp.astype(np.float32).tofile(out / 'expected.f32')
 times = list(range(1001, 1001 + n))
 spec = [w, h, 4 if rgba else 3, n, 1, 0, 0, 0, 0, 0, 32, 0, -1, 1, 0, 1.0]
 (out / 'case.txt').write_text(' '.join(map(str, spec)) + '\nOfxFieldNone OfxBitDepthFloat\n' + ' '.join(map(str, times)) + '\n')
-(out / 'live.txt').write_text(f"{1 if mode.startswith('perf') else 0} 3.0 3 0.01\n")
+(out / 'live.txt').write_text(f"{1 if mode.startswith('perf') else 0} 3.0 3 0.01" + (' 0 0' if middle else f' 0 0 {times[3]}' if saved else '') + '\n')
 print('wrote', out, 'moves', [tuple(round(v, 2) for v in m) for m in moves[:4]], '...')
