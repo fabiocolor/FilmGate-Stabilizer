@@ -19,6 +19,8 @@ Added
   from the compiled plugin and check that inputs and existing files are safe.
 
 Fixed
+- The analyzer closes the video decoder when a read stops early. A long
+  error report from FFmpeg can no longer block the next frame.
 - Thin black scanner borders could hold the tracker still while the film moved.
 - Resolve Fusion could skip the last frame or try to read past the end of a clip.
 - Frame lines on Super 8 are no longer taken for extra perforations.

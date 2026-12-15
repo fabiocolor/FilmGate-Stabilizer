@@ -10,6 +10,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 from functools import lru_cache
 from dataclasses import dataclass, asdict, replace
 from pathlib import Path
@@ -161,25 +162,29 @@ def iter_video_frames(path, start=0, length=None):
     if length is not None:
         cmd += ['-vframes', str(length)]
     cmd += ['-f', 'rawvideo', '-pix_fmt', 'bgr48le', '-']
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    idx = start
-    try:
-        while True:
-            buf = proc.stdout.read(frame_bytes)
-            if not buf:
-                break
-            if len(buf) != frame_bytes:
-                raise ValueError(f'Short read on video frame {idx} from {path}')
-            yield idx, np.frombuffer(buf, dtype='<u2').reshape(h, w, 3).copy()
-            idx += 1
-        err = proc.stderr.read().decode(errors='replace')
-        rc = proc.wait()
-        if rc != 0:
-            raise RuntimeError(f'ffmpeg failed ({rc}): {err}')
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+    # A damaged clip can fill a second pipe with diagnostics while we
+    # are waiting for the next frame. Let FFmpeg write them independently.
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
+        idx = start
+        try:
+            while True:
+                buf = proc.stdout.read(frame_bytes)
+                if not buf:
+                    break
+                if len(buf) != frame_bytes:
+                    raise ValueError(f'Short read on video frame {idx} from {path}')
+                yield idx, np.frombuffer(buf, dtype='<u2').reshape(h, w, 3).copy()
+                idx += 1
+            rc = proc.wait()
+            if rc != 0:
+                errors.seek(0)
+                err = errors.read(16384).decode(errors='replace')
+                raise RuntimeError(f'ffmpeg failed ({rc}): {err}')
+        finally:
+            # The caller may close the generator while FFmpeg is writing.
+            if proc.poll() is None:
+                proc.kill()
 
 
 @dataclass
