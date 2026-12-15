@@ -233,6 +233,61 @@ static void preferVerifiedPictureEdge() {
   expect(r[1].needsLines && r[1].value == 2, "a distant single edge needs corroboration", r[1].value, 2);
 }
 
+// A tall vertical slip can place both halves of one template on the
+// wrong part of each hole. Their horizontal errors then agree with each
+// other even though neither half established the vertical position.
+static void pairedHoleAlignment() {
+  constexpr int w = 420, h = 300, radius = 16;
+  auto scan = [=](double dx, double dy) {
+    Gray image = frame(w, h, dx, dy, 101, 1., false);
+    for (int y = 0; y < h; ++y) {
+      double holes = 0;
+      for (int k = -1; k <= h / 60; ++k) holes += box(k * 60 + 12 + dy, k * 60 + 32 + dy, y);
+      for (int x = 0; x < 55; ++x)
+        image.v[size_t(y) * w + x] = float(0.55 + 0.4 * box(20 + dx, 44 + dx, x) * holes);
+      for (int x = w - 55; x < w; ++x)
+        image.v[size_t(y) * w + x] = float(0.55 + 0.4 * box(w - 44 + dx, w - 20 + dx, x) * holes);
+    }
+    return image;
+  };
+  const Gray ref = scan(0, 0), cur = scan(3, -12);
+  fgs::Geometry geo;
+  auto strip = [&](int side) {
+    fgs::Strip s;
+    s.found = true; s.side = side; s.pitch = 60; s.brightHoles = true;
+    s.x0 = side == fgs::kLeft ? 0 : w - 55;
+    s.x1 = side == fgs::kLeft ? 55 : w;
+    s.hole0 = side == fgs::kLeft ? 20 : w - 44;
+    s.hole1 = s.hole0 + 24;
+    s.y0 = radius; s.y1 = h - radius; s.radius = radius;
+    s.rows = fgs::rowProfile(ref, s.hole0, s.hole1, 0, h);
+    fgs::buildHolePatches(s, ref, geo, side, radius);
+    expect(!s.holePatches.empty(), "paired hole templates", s.holePatches.size(), 4);
+    return s;
+  };
+  const auto left = strip(fgs::kLeft), right = strip(fgs::kRight);
+  const auto wide = fgs::readStrips(cur, left, right, radius);
+  expect(wide[1].pairedPerforations && std::abs(wide[1].value - 12) < 0.2,
+         "opposite rows confirm the vertical slip", wide[1].value, 12);
+  expect(wide[0].supported() && std::abs(wide[0].value + 3) < 0.2,
+         "opposite rows measure the horizontal position after alignment", wide[0].value, -3);
+  std::array<fgs::Reading, 2> normal{};
+  normal[0].value = normal[0].a = normal[0].b = -9;
+  normal[1].value = 6;
+  auto result = normal;
+  fgs::takeWide(result, wide, true);
+  expect(std::abs(result[0].value + 3) < 0.2, "use the horizontally aligned hole walls", result[0].value, -3);
+  expect(result[1].wide && result[1].hasNormal, "keep the normal vertical candidate", result[1].value, 12);
+  result = normal;
+  const auto oneRow = fgs::readStrip(cur, left, radius);
+  fgs::takeWide(result, oneRow, true);
+  expect(result[0].value == -9, "a single row cannot replace a supported horizontal reading", result[0].value, -9);
+  result = normal;
+  result[1].a = result[1].b = result[1].value;
+  fgs::takeWide(result, wide, true);
+  expect(result[0].value == -9, "keep a reliable normal alignment", result[0].value, -9);
+}
+
 static void pairedPerforationWallLoss() {
   const int w = 420, h = 300, radius = 16;
   constexpr double dx = 4, dy = -3;
@@ -863,6 +918,7 @@ int main() {
   pairedApertureMidpoint();
   lineSpacing();
   preferVerifiedPictureEdge();
+  pairedHoleAlignment();
   pairedPerforationWallLoss();
   run("dark surround", false, false);
   run("bright surround", true, false);
