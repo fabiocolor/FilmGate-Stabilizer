@@ -12,6 +12,11 @@ Added
 - Warning for letterbox and pillarbox bars.
 - **Custom Region** tracking, **Correct Rotation** and **Frame Line**.
 - **Perforation Side: Automatic**, which uses both rows when they match.
+- [`fgs_cli`](docs/CLI.md) for batch stabilization of DPX and OpenEXR frames.
+  It supports the live controls, tracking files, dry runs, analysis without
+  rendering, JSON summaries and export of shifts and rotation.
+- [Command-line tests](docs/CLI_PARITY.md) compare output with CPU renders
+  from the compiled plugin and check that inputs and existing files are safe.
 
 Fixed
 - Thin black scanner borders could hold the tracker still while the film moved.

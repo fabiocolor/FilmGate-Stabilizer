@@ -776,7 +776,74 @@ static void sideBands() {
   expect(!disabled.geometry.band[1].outer.ok(), "disabled side ignored", 0, 0);
 }
 
+static Gray qualificationFrame(int width, int height, double dx, double dy, int time, bool sparse, bool cropped) {
+  Gray g{0, 0, width, height, std::vector<float>(size_t(width) * height)};
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const double content = 0.4 + 0.12 * std::sin((x + 2 * y + 9 * time) / 34.0)
+                                 + 0.07 * std::sin((x - 2 * y - 4 * time) / 73.0);
+      const double picture = box(116 + dx, width - 112 + dx, x) * box(64 + dy, height - 65 + dy, y);
+      double value = cropped ? content : 0.045 * (1 - picture) + picture * content;
+      if (sparse) {
+        const double hole = box(36 + dx, 86 + dx, x) *
+          (box(64 + dy, 117 + dy, y) + box(height - 118 + dy, height - 65 + dy, y));
+        value = value * (1 - hole) + 0.88 * hole;
+      }
+      g.v[size_t(y) * width + x] = float(value);
+    }
+  }
+  return g;
+}
+
+static void qualifyAutomatic(bool sparse, bool cropped, bool badFirst) {
+  const int w = 640, h = 440, n = 18, radius = 16;
+  const bool sides[] = {true, true, true, true};
+  std::vector<Gray> frames;
+  std::vector<std::array<double, 2>> motion;
+  for (int i = 0; i < n; ++i) {
+    motion.push_back({double(i * 7 % 17 - 8), double(i * 13 % 39 - 19)});
+    if (sparse) motion.back()[1] *= .6;
+    if (i == 0) motion.back() = {0, 0};
+    frames.push_back(qualificationFrame(w, h, motion.back()[0], motion.back()[1], i, sparse, cropped));
+  }
+  if (badFirst) std::fill(frames.front().v.begin(), frames.front().v.end(), 0.02f);
+  std::vector<Gray> edges = frames;
+  for (auto& edge : edges) for (auto& v : edge.v) v = fgs::perceptual(v);
+  const auto times = fgs::automaticSampleTimes(0, n - 1);
+  std::vector<const Gray*> raw, views;
+  for (const long t : times) {
+    raw.push_back(&frames[size_t(t)]);
+    views.push_back(&edges[size_t(t)]);
+  }
+  const auto track = fgs::setupAutomatic(raw, views, fgs::kTrackAutomatic, 2, sides, radius);
+  if (cropped) {
+    expect(!track.strip.found, "picture-only footage has no perforations", track.strip.found, 0);
+    expect(!track.trusted[0] && !track.trusted[1], "picture motion without film margins is preserved", 0, 0);
+    return;
+  }
+  const auto anchor = size_t(times.at(size_t(track.profileSample)));
+  expect(!badFirst || anchor != 0, "an unreadable first frame is skipped", double(anchor), 0);
+  expect(track.trusted[0] && track.trusted[1], "both axes can be measured", 0, 0);
+  double maximum = 0;
+  for (int i = badFirst ? 1 : 0; i < n; ++i) {
+    const auto corrections = fgs::readFrame(frames[i], edges[i], track, sides, radius);
+    for (int a = 0; a < 2; ++a) {
+      const double desired = motion[anchor][a] - motion[i][a];
+      expect(std::isfinite(corrections[a].value), "known motion has a correction", corrections[a].value, desired);
+      maximum = std::max(maximum, std::abs(desired - corrections[a].value));
+    }
+  }
+  std::printf("  automatic %s%s: maximum error %.3f px\n", sparse ? "sparse perforations" : "wide edge search",
+              badFirst ? " after unreadable first frame" : "", maximum);
+  expect(maximum < 0.6, "Automatic fits measured motion", maximum, 0.6);
+}
+
 int main() {
+  qualifyAutomatic(false, false, false);
+  qualifyAutomatic(true, false, false);
+  qualifyAutomatic(false, false, true);
+  qualifyAutomatic(true, false, true);
+  qualifyAutomatic(false, true, false);
   sideBands();
   borderRegions();
   correlationOffsets();

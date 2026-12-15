@@ -8,6 +8,7 @@ Run all commands from the repository root.
   Visual Studio 2022 on Windows, GCC or Clang on Linux.
 - Python 3.9 or later with `requirements.txt` installed, for the analyzer and
   the tests.
+- The optional `fgs_cli` executable and its test host need the zlib development headers and library.
 - No CUDA toolkit is needed. The NVIDIA kernels are committed as PTX and loaded
   through the driver. The Metal shader is compiled at run time.
 
@@ -105,7 +106,14 @@ c++ -std=c++17 -O2 -Iofx/src ofx/tests/live_test.cpp -o live_test && ./live_test
 ```
 
 `ofx/tests/live_cli.cpp` runs the same measurement on any clip piped in from
-`ffmpeg`, and prints the correction of every frame.
+`ffmpeg`, and prints the correction of every frame. The first three arguments
+are the width, height and frame count. Use `auto auto auto` for automatic
+tracking, side selection and reference, followed by the search percentage.
+
+```sh
+c++ -std=c++17 -O2 -Iofx/src ofx/tests/live_cli.cpp -o live_cli
+ffmpeg -i scan.mov -frames:v 24 -f rawvideo -pix_fmt grayf32le - | ./live_cli 1440 1080 24 auto auto auto 2.5
+```
 
 ### Plugin checks
 
@@ -141,7 +149,26 @@ The GPU checks use positive-stride float RGBA buffers. CPU cases also cover
 packed depths and negative row strides. Check the [host results](TESTED.md)
 for tests inside editing and compositing applications.
 
+Headless command-line tests. `cli_parity.py` renders real film-scan sequences
+through `fgs_cli` and through the built plugin (loaded by `fgs_parity_host`) and
+requires byte-identical files. `cli_contract.py` checks output protection, exit
+codes and exports. Both use the Python standard library. FFmpeg generates the
+fixtures. Use new or empty work folders for each run.
+
+When zlib and Python 3.8 or newer are available, a native build also registers
+`cli_rotation` with CTest. It checks a known angular sweep, an exported tracking
+file and playback through both the command line and the compiled plugin.
+
+```sh
+sh ofx/tests/make_cli_fixtures.sh outputs/cli_fixtures
+python3 ofx/tests/cli_parity.py --build ofx/build/native --fixtures outputs/cli_fixtures --work outputs/cli_parity --report outputs/cli_parity/results.json
+python3 ofx/tests/cli_contract.py --cli ofx/build/native/fgs_cli --sequence outputs/cli_fixtures/night/dpx10 --work outputs/cli_contract
+```
+
 ## Rendering without a host
+
+`fgs_cli` ([CLI.md](CLI.md)) runs the plugin's live tracking and shift on DPX
+and EXR frames without a host.
 
 `render.py` applies an analysis with the same windowed-sinc filter as the
 plugin and writes EXR or 16-bit TIFF files. It is useful for checking results
