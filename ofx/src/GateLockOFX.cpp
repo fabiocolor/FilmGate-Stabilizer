@@ -1201,8 +1201,9 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
   auto r = measureWith(st, ls, im, perf, st.strip, st.setup.otherStrip, ls.radius);
   if (st.wideRadius > 0 && fgs::wantsWide(r, perf))
     fgs::takeWide(r, measureWith(st, ls, im, perf, st.wideStrip, st.setup.otherWideStrip, st.wideRadius), perf);
-  if (perf && (st.edgeAxis[0] || st.edgeAxis[1])) {
+  if (perf && (st.edgeAxis[0] || st.edgeAxis[1] || fgs::missingHoleWall(st.setup, r[0]))) {
     auto e = measureWith(st, ls, im, false, st.strip, st.setup.otherStrip, ls.radius);
+    fgs::recoverHoleWall(st.setup, r[0], e[0]);
     const int wide = fgs::wideSearch(ls.radius, im.width());
     if (wide > ls.radius + 2 && fgs::wantsWide(e)) fgs::takeWide(e, measureWith(st, ls, im, false, st.strip, st.setup.otherStrip, wide));
     fgs::followFrameEdges(r, e, st.edgeAxis, im.width(), im.height());
@@ -1214,7 +1215,7 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
   // The frame lines (fgs::readFrame): the two bands of rows they can be read from.
   if (perf && st.setup.lines.found) {
     Patches view; view.width = im.width(); view.height = im.height();
-    const auto& fl = st.setup.lines;
+    const auto fl = fgs::alignedFrameLines(st.setup, r[0]);
     for (int k = 0; k < 2; ++k) {
       int y0, y1;
       fgs::frameLineRows(st.setup, ls.radius, k, y0, y1);
@@ -1226,14 +1227,14 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
     for (const fgs::Strip* s : {&st.setup.strip, &st.setup.wideStrip})
       if (s->found && !s->rows.empty())
         holes.rects.push_back(lumaRect(im, s->hole0, 0, s->hole1 - s->hole0, im.height()));
-    fgs::Reading lines = fgs::readLinesNearHoles(view, holes, st.setup, ls.radius, r[1].value);
+    fgs::Reading lines = fgs::readLinesNearHoles(view, holes, st.setup, fl, ls.radius, r[1].value);
     // Nothing read near where they belong: the film may have slipped further than the holes can
     // tell, and the frame lines are looked for over the whole height (fgs::readLinesNearHoles).
     // Only on such frames is that much fetched.
     if (!std::isfinite(lines.value) && !lines.disagree) {
       Patches full; full.width = im.width(); full.height = im.height();
       full.rects.push_back(lumaRect(im, fl.lo, 0, fl.hi - fl.lo, im.height(), true));
-      lines = fgs::readLinesNearHoles(full, holes, st.setup, ls.radius, r[1].value);
+      lines = fgs::readLinesNearHoles(full, holes, st.setup, fl, ls.radius, r[1].value);
     }
     fgs::useFrameLines(r[1], lines);
   }

@@ -120,7 +120,10 @@ perforation (open the **Custom Region** group to place them).
 
 **Perforation Side.** Left, right or Automatic (default), which picks the side
 whose holes read consistently. When both sides carry matching perforations,
-Automatic uses both rows together.
+Automatic measures each row at its own height. Keep both rows visible on
+tilted scans. With **Track** set to **Automatic**, FilmGate can also use the
+two sides of the picture to bridge a missing row if both sides agree and
+have moved with the perforations.
 
 **Correct.** Horizontal and vertical (default), or one direction only. Use one
 direction when the film does not weave in the other: there is then nothing to
@@ -182,6 +185,11 @@ If a region touches the edge of the scan, FilmGate uses the part that
 remains visible as the film moves. Place the box around a distinct feature.
 If the feature itself leaves the scan, choose another one or add a second
 region on the opposite side.
+
+For a locked-off shot with a splice across the top, try **2D Feature**
+on a stationary corner clear of the splice. Check a different corner as
+you play the shot to judge the result. For a pan, choose a mark on the
+film itself so the camera movement stays in the picture.
 
 ### Advanced group
 
