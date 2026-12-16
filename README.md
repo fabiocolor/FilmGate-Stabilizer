@@ -235,8 +235,11 @@ CI service; releases are built and checked locally.
 
 ## Support
 
-FilmGate Stabilizer is free and open source. You can support development on
-[Ko-fi](https://ko-fi.com/fabiocolor), report a bug or contribute a fix.
+FilmGate Stabilizer is free and open source. Developing it is not free, though:
+inference, AI subscriptions and compute all cost money. If it is useful to you,
+you can support the work on [Ko-fi](https://ko-fi.com/fabiocolor) or
+[PayPal](https://paypal.me/fabiocolor). Any help is welcome, and thank you. You
+can also report a bug or contribute a fix.
 
 - Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
 - Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Headless CLI](docs/CLI.md) · [Release notes](docs/RELEASE_NOTES.md)
