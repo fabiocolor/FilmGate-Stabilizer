@@ -29,6 +29,7 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 The optional [`fgs_cli`](CLI.md) tool applies the live controls to DPX and
 OpenEXR sequences. Use `--dry-run` to check the clip range and output plan.
 You can also save a track and apply it by frame number in an OFX host.
+The `fgs-cli` downloads hold the program for Windows, macOS and Linux.
 
 ### SceneLock (experimental)
 

@@ -87,6 +87,17 @@ py -3 installers/windows/package.py ofx/build/native 1.5.0 dist
 sh installers/linux/package.sh ofx/build/native 1.5.0 dist
 ```
 
+**Command line:** package `fgs_cli` for each platform (`macos-universal`,
+`linux-x86_64`, `windows-x64`). Link zlib statically on Linux and Windows, and
+use the static runtime on Windows (`-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`
+and `-DCMAKE_POLICY_DEFAULT_CMP0091=NEW`), so the program runs on its own. Strip the
+Linux program. Run the [command-line tests](#plugin-checks) on the program that
+goes into the archive.
+
+```sh
+python3 tools/package_cli.py --version 1.5.0 --platform linux-x86_64 --program ofx/build/native/fgs_cli --output-dir dist
+```
+
 The scripts write to the output directory supplied as the last argument. Only
 the macOS bundle has an ad hoc signature.
 

@@ -22,7 +22,8 @@ Added
   reporting a shot and sharing frames privately.
 - [`fgs_cli`](docs/CLI.md) for batch stabilization of DPX and OpenEXR frames.
   It supports the live controls, tracking files, dry runs, analysis without
-  rendering, JSON summaries and export of shifts and rotation.
+  rendering, JSON summaries and export of shifts and rotation. The `fgs-cli`
+  downloads hold the program for Windows, macOS and Linux.
 - [Command-line tests](docs/CLI_PARITY.md) compare output with CPU renders
   from the compiled plugin and check that inputs and existing files are safe.
 
