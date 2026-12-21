@@ -270,6 +270,45 @@ static void neighbourFrameLines() {
   }
 }
 
+// A picture that is dark at the bottom, a thin frame line, then the bright top of the next
+// exposure. The line's far lip is the stronger step, but it belongs to the next frame and
+// moves with that exposure. The picture's own bottom edge is the one to follow.
+static void brightNeighbourBelow() {
+  const int w = 1440, h = 1080, radius = 36;
+  const bool use[4] = {true, true, true, true};
+  const std::array<double, 7> moves{0, 2.5, -3, 4, -1.5, 1, -2.25};   // this picture, vertical
+  const std::array<double, 7> neighbours{0, -1.5, 2, 0.5, -2.5, 1.5, 3};  // the pictures above and below
+  auto scan = [&](size_t i) {
+    Gray g;
+    g.width = w;
+    g.height = h;
+    g.v.resize(size_t(w) * h);
+    std::mt19937 rng(unsigned(211 + i));
+    std::uniform_real_distribution<double> unit(0, 1);
+    const double top = 38 + moves[i], bottom = 1042 + moves[i];            // this picture's lips
+    const double above = 28 + neighbours[i], below = 1052 + neighbours[i];  // the neighbours' lips
+    for (int y = 0; y < h; ++y) {
+      const double here = 0.86 - 0.42 * std::clamp((y - top) / (bottom - top), 0.0, 1.0);  // sky down to dark ground
+      for (int x = 0; x < w; ++x) {
+        const double texture = 0.03 * std::sin(0.021 * x + 0.013 * y + double(i));
+        const double v = 0.08 + (0.44 + texture - 0.08) * box(-100, above, y) + (here + texture - 0.08) * box(top, bottom, y) +
+                         (0.86 + texture - 0.08) * box(below, h + 100, y);
+        g.v[size_t(y) * w + x] = float(v + 0.01 * (unit(rng) - 0.5));
+      }
+    }
+    return g;
+  };
+  std::vector<Gray> frames;
+  for (size_t i = 0; i < moves.size(); ++i) frames.push_back(scan(i));
+  std::vector<const Gray*> samples;
+  for (const auto& f : frames) samples.push_back(&f);
+  const fgs::Setup setup = fgs::setupAutomatic(samples, samples, fgs::kTrackAutomatic, 2, use, radius);
+  for (size_t i = 0; i < moves.size(); ++i) {
+    const auto r = fgs::readFrame(frames[i], frames[i], setup, use, radius);
+    expect(std::abs(r[1].value + moves[i]) < 0.6, "follow the picture's own bottom edge, not the next frame's top", r[1].value, -moves[i]);
+  }
+}
+
 static void preferVerifiedPictureEdge() {
   const bool follow[2] = {false, true};
   std::array<fgs::Reading, 2> perforations, aperture;
@@ -1277,6 +1316,7 @@ int main() {
   clippedPerforationFallback();
   thinFrameLineNearCrop();
   neighbourFrameLines();
+  brightNeighbourBelow();
   pairedApertureMidpoint();
   lineSpacing();
   preferVerifiedPictureEdge();

@@ -592,8 +592,10 @@ Geometry detectGeometry(const std::vector<const G*>& frames, int radius) {
         const int i2a = innerHigh ? std::min(dim, c + 24) : std::max(0, c - 56);
         const int i2b = innerHigh ? std::min(dim, c + 56) : std::max(0, c - 24);
         if (ob - oa >= 4 && ib - ia >= 4) {
-          const int yMin = std::max(0, std::min({oa, ia, i2a, c - 4}));
-          const int yMax = std::min(dim, std::max({ob, ib, i2b, c + 5}));
+          // Far enough outwards to see past a frame line; the inward limit is unchanged.
+          const int past = int(std::max(5.0, 0.018 * dim)) + 10;
+          const int yMin = std::max(0, std::min({oa, ia, i2a, c - 4, innerHigh ? c - past : c}));
+          const int yMax = std::min(dim, std::max({ob, ib, i2b, c + 5, innerHigh ? c : c + past}));
           const auto prof = crossProfile(ref, side, yMin, yMax - yMin, lo, hi);
           auto bandMean = [&](int a0, int b0) {
             double s = 0; int n = 0;
@@ -601,7 +603,22 @@ Geometry detectGeometry(const std::vector<const G*>& frames, int radius) {
             return n ? s / n : 0.0;
           };
           const auto atP = [&](int y) { return prof[size_t(std::clamp(y, yMin, yMax - 1) - yMin)]; };
-          const double om = bandMean(oa, ob), im = bandMean(ia, ib);
+          double om = bandMean(oa, ob);
+          const double im = bandMean(ia, ib);
+          // A thin frame line with the next exposure right behind it: the outer band then mixes
+          // the line with the neighbouring picture. When the edge already accepted further out
+          // is the far lip of that line (opposite tone, at most a line's width away), judge this
+          // edge against the line alone. It is the picture's own edge; the far lip belongs to
+          // the adjacent frame and moves with that exposure.
+          if (!vertical(side) && !bright && chosen >= 0 && geo.bright[side]) {
+            const double gap = std::abs(geo.center[side] - here.position);
+            if (gap >= 3 && gap <= std::max(5.0, 0.018 * dim)) {
+              const int lip = int(std::lround(geo.center[side]));  // the line's far lip
+              const double line = innerHigh ? bandMean(lip + 1, c - 1) : bandMean(c + 2, lip);
+              const double beyond = innerHigh ? bandMean(std::max(0, lip - 8), lip - 1) : bandMean(lip + 2, std::min(dim, lip + 9));
+              if (line < im && line < beyond) om = line;
+            }
+          }
           const double step = pol * (im - om);
           const double s4 = pol * (atP(c + 2 * inw) - atP(c - 2 * inw));
           if ((!vertical(side) || depthPx > int(0.08 * dim)) && step <= 0) {
