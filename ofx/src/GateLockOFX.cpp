@@ -1208,6 +1208,8 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
     if (wide > ls.radius + 2 && fgs::wantsWide(e)) fgs::takeWide(e, measureWith(st, ls, im, false, st.strip, st.setup.otherStrip, wide));
     fgs::followFrameEdges(r, e, st.edgeAxis, im.width(), im.height());
   }
+  if (perf && st.setup.slipSides)
+    r[0].sides = fgs::agreeingSides(measureWith(st, ls, im, false, st.strip, st.setup.otherStrip, ls.radius)[0], im.width());
   if (st.setup.checkClippedPerforations && !r[1].pairedPerforations) {
     const auto edges = measureWith(st, ls, im, false, st.strip, st.setup.otherStrip, ls.radius);
     fgs::checkClippedPerforationReading(r[1], edges[1], im.height());
@@ -1292,7 +1294,7 @@ std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const Li
     // window. Changes of line spacing, conflicts and alternative matches
     // still need the surrounding frames.
     if ((!here.fromLines || here.stableLinePair()) && !here.needsLines && !here.disagree && !(here.wide && here.hasNormal) &&
-        (here.supported() || !std::isfinite(here.value))) return here.value;
+        (here.supported() || (!std::isfinite(here.value) && !std::isfinite(here.weak)))) return here.value;
     std::vector<fgs::Reading> win;
     win.reserve(2 * K + 1);
     for (int j = -K; j <= K; ++j) {
@@ -1313,6 +1315,13 @@ std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const Li
   for (int axis = 0; axis < 2; ++axis) {
     if (!st.trusted[axis] || (axis == 0 ? ls.axes == 2 : ls.axes == 1)) continue;
     out[size_t(axis)] = resolved(t, axis);
+    // A sideways gate slip on perforated film: follow the picture's change against the holes.
+    if (axis == 0 && std::isfinite(out[0]) && st.setup.slipSides && st.track == 1) {
+      std::vector<fgs::Reading> win;
+      for (int j = -2 * K + 1; j <= K - 1; ++j)
+        win.push_back(inClip(t + j) ? lookup(t + j, t + j == t ? &current : nullptr)[0] : fgs::outsideClip());
+      out[0] += fgs::followSlip(win, K, fgs::slipThreshold(current.width()));
+    }
     // A rejected lone edge may be the last (or first) real slip. Check it
     // against independent picture features before falling back to gap fill.
     if (axis == 1 && !std::isfinite(out[1]) && st.trusted[1] &&

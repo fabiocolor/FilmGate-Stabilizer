@@ -204,7 +204,7 @@ inline Correction liveCorrection(const LiveState& st, const LiveSettings& ls, co
     const int index = axis == 2 ? 0 : axis;
     const auto here = reading(when, index);
     if (axis != 2 && (!here.fromLines || here.stableLinePair()) && !here.needsLines && !here.disagree &&
-        !(here.wide && here.hasNormal) && (here.supported() || !std::isfinite(here.value))) return here.value;
+        !(here.wide && here.hasNormal) && (here.supported() || (!std::isfinite(here.value) && !std::isfinite(here.weak)))) return here.value;
     std::vector<fgs::Reading> win;
     win.reserve(2 * K + 1);
     for (int j = -K; j <= K; ++j) win.push_back(j ? reading(when + j, index) : here);
@@ -215,6 +215,11 @@ inline Correction liveCorrection(const LiveState& st, const LiveSettings& ls, co
   for (int axis = 0; axis < (ls.correctRotation ? 3 : 2); ++axis) {
     if (axis < 2 && (!st.trusted[axis] || (axis == 0 ? ls.axes == 2 : ls.axes == 1))) continue;
     double v = resolved(t, axis);
+    if (axis == 0 && std::isfinite(v) && st.slipSides && st.track == fgs::kTrackPerforations) {
+      std::vector<fgs::Reading> win;
+      for (int j = -2 * K + 1; j <= K - 1; ++j) win.push_back(reading(t + j, 0));
+      v += fgs::followSlip(win, K, fgs::slipThreshold(current.width));
+    }
     if (axis == 1 && !std::isfinite(v) && ls.track == fgs::kTrackAutomatic &&
         (t == ls.range[0] || t == ls.range[1])) {
       const auto gate = reading(t, 1);

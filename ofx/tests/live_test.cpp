@@ -224,6 +224,52 @@ static void pairedApertureMidpoint() {
   expect(lost.disagree, "a large separation change is still rejected", lost.used, 0);
 }
 
+// A print scanned with the neighbouring pictures above and below. The dark
+// frame lines have textured picture on both sides, and the far lip of each
+// line belongs to the neighbouring exposure, which weaves on its own. Follow
+// the lips facing this picture.
+static void neighbourFrameLines() {
+  const int w = 1280, h = 960, radius = 32;
+  const bool use[4] = {true, true, true, true};
+  const std::array<double, 7> moves{0, 2.5, -3, 4, -1.5, 1, -2.25};       // this picture, vertical
+  const std::array<double, 7> neighbours{0, -1, 1.5, 0.5, -2, 1, 2};      // the pictures above and below
+  const std::array<double, 7> sideways{0, -1.25, 2, 0.75, -2.5, 1.5, -0.5};  // the whole strip
+  auto scan = [&](size_t i) {
+    Gray g;
+    g.width = w;
+    g.height = h;
+    g.v.resize(size_t(w) * h);
+    std::mt19937 rng(unsigned(97 + i));
+    std::uniform_real_distribution<double> unit(0, 1);
+    std::vector<std::array<double, 4>> blobs;
+    for (int k = 0; k < 60; ++k) blobs.push_back({unit(rng) * w, unit(rng) * h, 10 + 40 * unit(rng), unit(rng)});
+    const double top = 84 + moves[i], bottom = 876 + moves[i];               // this picture's lips
+    const double above = 44 + neighbours[i], below = 916 + neighbours[i];    // the neighbours' lips
+    const double left = 120 + sideways[i], right = 1160 + sideways[i];
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        double p = 0.5 + 0.12 * std::sin(0.03 * x + 0.05 * y + double(i));
+        for (const auto& b : blobs)
+          if (std::abs(x + .5 - b[0]) < b[2] && std::abs(y + .5 - b[1]) < b[2] &&
+              std::hypot(x + .5 - b[0], y + .5 - b[1]) < b[2]) p = 0.25 + 0.6 * b[3];
+        const double picture = box(-100, above, y) + box(top, bottom, y) + box(below, h + 100, y);
+        const double v = 0.05 + (p - 0.05) * picture * box(left, right, x);
+        g.v[size_t(y) * w + x] = float(v + 0.01 * (unit(rng) - 0.5));
+      }
+    return g;
+  };
+  std::vector<Gray> frames;
+  for (size_t i = 0; i < moves.size(); ++i) frames.push_back(scan(i));
+  std::vector<const Gray*> samples;
+  for (const auto& f : frames) samples.push_back(&f);
+  const fgs::Setup setup = fgs::setupAutomatic(samples, samples, fgs::kTrackAutomatic, 2, use, radius);
+  for (size_t i = 0; i < moves.size(); ++i) {
+    const auto r = fgs::readFrame(frames[i], frames[i], setup, use, radius);
+    expect(std::abs(r[1].value + moves[i]) < 0.6, "follow this picture's frame lines, not the neighbours'", r[1].value, -moves[i]);
+    expect(std::abs(r[0].value + sideways[i]) < 0.6, "side edges beside neighbouring frames", r[0].value, -sideways[i]);
+  }
+}
+
 static void preferVerifiedPictureEdge() {
   const bool follow[2] = {false, true};
   std::array<fgs::Reading, 2> perforations, aperture;
@@ -855,6 +901,41 @@ static void broadAperture() {
   expect(!two.trusted[0] && !two.trusted[1], "content outside a soft transition", 0, 0);
 }
 
+// A soft aperture that only moves vertically on the samples: the soft side edges must not
+// switch on a horizontal axis the normal search left untrusted (on one reel,
+// faint side edges in a dark scene added up to 0.5 px of horizontal noise).
+static void softApertureStillAxis() {
+  constexpr int w = 1024, h = 768;
+  auto ramp = [](double d) { return std::clamp(0.5 + d/10., 0., 1.); };
+  auto scan = [=](double dx, double dy) {
+    Gray g;
+    g.width = w; g.height = h;
+    g.v.resize(size_t(w)*h);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const double v = ramp(x + .5 - 102. - dx) * ramp(y + .5 - 69. + dy) * ramp(689. - dy - y - .5);
+        g.v[size_t(y)*w+x] = float(0.25 + 0.32*v);
+      }
+    return g;
+  };
+  std::vector<Gray> scans;
+  const double xs[] = {0., 0.3, -0.2, 0.4, -0.1}, ys[] = {0., 2.25, -3.5, 4.75, 0.5};
+  for (int i = 0; i < 5; ++i) scans.push_back(scan(xs[i], ys[i]));
+  std::vector<const Gray*> views;
+  for (const auto& f : scans) views.push_back(&f);
+  bool use[4] = {true,true,true,true};
+  fgs::Setup vertical;
+  vertical.trusted[0] = false;
+  vertical.trusted[1] = true;
+  fgs::considerBroadAperture(vertical, views, use, 26);
+  expect(vertical.geometry.broad[0] && vertical.trusted[1], "soft aperture moving vertically", vertical.trusted[1], 1);
+  expect(!vertical.trusted[0], "still horizontal axis left untrusted", vertical.trusted[0], 0);
+  fgs::Setup both;
+  both.trusted[0] = both.trusted[1] = true;
+  fgs::considerBroadAperture(both, views, use, 26);
+  expect(both.trusted[0] && both.trusted[1], "trusted axis kept without motion", both.trusted[0], 1);
+}
+
 static void croppedMargin() {
   constexpr int w = 960, h = 720, radius = 24;
   auto base = [=] {
@@ -1083,6 +1164,94 @@ static void qualifyAutomatic(bool sparse, bool cropped, bool badFirst) {
   expect(maximum < 0.6, "Automatic fits measured motion", maximum, 0.6);
 }
 
+// A sideways gate slip on perforated film: the holes jump 17 px and the picture lands 1.2 px
+// further. followSlip adds that change at the slip and hands it back over K frames; without a
+// slip, or without agreeing sides, it adds nothing.
+static void sidewaysGateSlip() {
+  const int K = 6, slip = 20;
+  std::vector<fgs::Reading> clip(40);
+  for (int i = 0; i < 40; ++i) {
+    const double holes = i < slip ? -16.5 + 0.2 * (i % 3) : 0.3 - 0.2 * (i % 2);
+    const double offset = i < slip ? -0.8 : 0.4;
+    clip[size_t(i)].value = holes;
+    clip[size_t(i)].sides = holes + offset + 0.05 * ((i * 7) % 3 - 1);
+  }
+  auto at = [&](int t, const std::vector<fgs::Reading>& c) {
+    std::vector<fgs::Reading> win;
+    for (int j = -2 * K + 1; j <= K - 1; ++j) win.push_back(t + j >= 0 && t + j < int(c.size()) ? c[size_t(t + j)] : fgs::outsideClip());
+    return fgs::followSlip(win, K, fgs::slipThreshold(2048));
+  };
+  expect(std::abs(at(slip - 1, clip)) < 1e-9, "no change before the slip", at(slip - 1, clip), 0);
+  expect(std::abs(at(slip, clip) - 1.2) < 0.1, "picture followed at the slip", at(slip, clip), 1.2);
+  expect(std::abs(at(slip + 3, clip) - 0.6) < 0.1, "handed back after the slip", at(slip + 3, clip), 0.6);
+  expect(std::abs(at(slip + K, clip)) < 1e-9, "holes alone again K frames on", at(slip + K, clip), 0);
+  auto noSides = clip;
+  for (auto& r : noSides) r.sides = fgs::kNaN;
+  expect(std::abs(at(slip, noSides)) < 1e-9, "no agreeing sides: holes alone", at(slip, noSides), 0);
+  auto noSlip = clip;
+  for (int i = slip; i < 40; ++i) noSlip[size_t(i)].value -= 16.0, noSlip[size_t(i)].sides -= 16.0;
+  expect(std::abs(at(slip, noSlip)) < 1e-9, "no slip: holes alone", at(slip, noSlip), 0);
+}
+
+// Fast weave at the start of a clip, measured on one edge (steam-whistle): frame 1 is blurred
+// and reads a little fainter than a lone edge may be; frame 0 is far from the frames after it.
+static void fastWeaveAtClipStart() {
+  const int K = 6;
+  const double truth[14] = {7.6, 17.6, 24.3, 24.3, 27.8, 24.2, 11.6, 11.6, -0.9, -10.6, -10.6, -18.2, -24.3, -24.3};
+  std::vector<fgs::Reading> clip(14);
+  for (int i = 0; i < 14; ++i) clip[size_t(i)].value = truth[i], clip[size_t(i)].quality = 0.67;
+  clip[1].value = fgs::kNaN; clip[1].weak = truth[1]; clip[1].quality = 0.47;
+  auto at = [&](int t, const std::vector<fgs::Reading>& c) {
+    std::vector<fgs::Reading> win;
+    for (int j = -K; j <= K; ++j) win.push_back(t + j >= 0 && t + j < int(c.size()) ? c[size_t(t + j)] : fgs::outsideClip());
+    return fgs::resolveReading(win, K, fgs::spikeThreshold(1440));
+  };
+  expect(at(1, clip) == truth[1], "faint edge kept when a clear neighbour confirms it", at(1, clip), truth[1]);
+  expect(at(0, clip) == truth[0], "first frame kept when it continues the next frames' movement", at(0, clip), truth[0]);
+  auto stray = clip;
+  stray[1].weak = -10.0;
+  expect(std::isnan(at(1, stray)), "faint edge far from the frames around dropped", at(1, stray), 0);
+  auto cut = clip;
+  cut[0].value = -9.0;
+  expect(std::isnan(at(0, cut)), "first frame off the movement dropped", at(0, cut), 0);
+  auto noWeak = clip;
+  noWeak[1].weak = fgs::kNaN;
+  expect(std::isnan(at(0, noWeak)), "first frame unconfirmed without the next frame", at(0, noWeak), 0);
+}
+
+// Edge print beside a perforation: a mark touching one hole pulls that hole's match
+// sideways. The other holes on the frame match their reference far better; the marked one is
+// left out.
+static void markBesideHole() {
+  constexpr int w = 420, h = 300, radius = 16;
+  auto scan = [=](double dx, bool mark) {
+    Gray image = frame(w, h, dx, 0, 101, 1., false);
+    for (int y = 0; y < h; ++y) {
+      double holes = 0;
+      for (int k = -1; k <= h / 60; ++k) holes += box(k * 60 + 12, k * 60 + 32, y);
+      for (int x = 0; x < 55; ++x) {
+        double v = 0.55 + 0.4 * box(20 + dx, 44 + dx, x) * holes;
+        // A light mark touching one hole's outer wall makes that hole look wider.
+        if (mark && y >= 128 && y < 156 && x >= 15 + dx && x < 20 + dx) v = 0.95;
+        image.v[size_t(y) * w + x] = float(v);
+      }
+    }
+    return image;
+  };
+  const Gray ref = scan(0, false), cur = scan(3, true);
+  fgs::Geometry geo;
+  fgs::Strip s;
+  s.found = true; s.side = fgs::kLeft; s.pitch = 60; s.brightHoles = true;
+  s.x0 = 0; s.x1 = 55; s.hole0 = 20; s.hole1 = 44;
+  s.y0 = radius; s.y1 = h - radius; s.radius = radius;
+  s.rows = fgs::rowProfile(ref, s.hole0, s.hole1, 0, h);
+  fgs::buildHolePatches(s, ref, geo, fgs::kLeft, radius);
+  const auto m = fgs::measureHolePatchesX(cur, s, 0.);
+  double worst = 0;
+  for (auto [dx, y] : m) worst = std::max(worst, std::abs(dx - 3));
+  expect(m.size() >= 2 && worst < 0.3, "hole with a mark beside it left out", worst, 0);
+}
+
 int main() {
   qualifyAutomatic(false, false, false);
   qualifyAutomatic(true, false, false);
@@ -1097,6 +1266,7 @@ int main() {
   largePerforations();
   croppedPerforations();
   broadAperture();
+  softApertureStillAxis();
   croppedMargin();
   fadedOppositeEdge();
   verifyBoundary();
@@ -1106,6 +1276,7 @@ int main() {
   blackBarWarning();
   clippedPerforationFallback();
   thinFrameLineNearCrop();
+  neighbourFrameLines();
   pairedApertureMidpoint();
   lineSpacing();
   preferVerifiedPictureEdge();
@@ -1113,6 +1284,9 @@ int main() {
   pairedWallSearch();
   missingWallChecks();
   pairedPerforationWallLoss();
+  sidewaysGateSlip();
+  fastWeaveAtClipStart();
+  markBesideHole();
   run("dark surround", false, false);
   run("bright surround", true, false);
   run("dark scene in the middle", false, true);

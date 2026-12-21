@@ -1647,7 +1647,7 @@ WallMatches measureHolePatchesX(const G& g, const Strip& s, double dyShift, bool
   if (!std::isfinite(dyShift) || s.holePatches.empty() || s.patchRx < 2) return out;
   const int iy = int(std::lround(dyShift));
   const int rx = paired ? s.holePatches.front().tx0 - s.wallX0 : s.patchRx;
-  std::vector<double> score(size_t(2 * rx + 1), -2.0);
+  std::vector<double> score(size_t(2 * rx + 1), -2.0), scores;
   for (const HolePatch& hp : s.holePatches) {
     if (hp.y0 + iy < g.y0 || hp.y1 + iy > g.y0 + g.height || hp.tx0 - rx < g.x0 || hp.tx1 + rx > g.x0 + g.width) continue;
     const int nPix = int(hp.patch.size());
@@ -1676,6 +1676,22 @@ WallMatches measureHolePatchesX(const G& g, const Strip& s, double dyShift, bool
     const double curve = a - 2 * b + c;
     const double frac = curve < -1e-9 ? std::clamp(0.5 * (a - c) / curve, -0.5, 0.5) : 0.0;
     out.push_back({double(best - rx) + frac, 0.5 * (hp.y0 + hp.y1)});
+    scores.push_back(b);
+  }
+  // An intact hole matches its reference almost exactly. A hole that matches clearly worse than
+  // the best ones on the same frame and lands away from them has something beside it (edge
+  // print, a scratch, dirt) pulling the match sideways: left out. Weaker matches that agree are
+  // kept, so worn perforations still average out.
+  if (out.size() > 1) {
+    const double top = *std::max_element(scores.begin(), scores.end());
+    std::vector<double> strong;
+    for (size_t k = 0; k < out.size(); ++k)
+      if (scores[k] >= top - 0.15) strong.push_back(out[k].first);
+    const double centre = median(strong);
+    WallMatches kept;
+    for (size_t k = 0; k < out.size(); ++k)
+      if (scores[k] >= top - 0.15 || std::abs(out[k].first - centre) <= 2.0) kept.push_back(out[k]);
+    out.swap(kept);
   }
   return out;
 }
@@ -2062,6 +2078,13 @@ struct Reading {
   double holes = kNaN;
   bool fromLines = false, needsLines = false;
   double angle = kNaN;  // optional rotation correction (radians, positive CCW around frame centre)
+  // Perforations, horizontal, when both side edges of the picture are found (Setup::slipSides):
+  // the picture's position from its two sides when they agree, else NaN (followSlip).
+  double sides = kNaN;
+  // A lone edge a little fainter than the plain limit allows (motion blur on fast weave): value
+  // stays NaN for everything else, and resolveReading keeps it only when a clearly read
+  // neighbouring frame confirms it.
+  double weak = kNaN;
   bool pairedPerforations = false;  // opposite rows agree on this axis after vertical alignment
   bool inRange = true;  // false for window positions beyond the start or end of the clip
   // Whether both independent estimates exist and agree with the value.
@@ -2592,7 +2615,10 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
       // A lone edge less than half as clear as on the reference, or visible along less than a
       // quarter of the side, is not followed: it is usually a line in the picture standing in for
       // an edge that is not there (after a cut, in a dark scene).
-      if (r[size_t(axis)].quality < 0.5 || m.edge[s].cover < 0.25) r[size_t(axis)].value = kNaN;
+      if (r[size_t(axis)].quality < 0.5 || m.edge[s].cover < 0.25) {
+        if (r[size_t(axis)].quality >= 0.45 && m.edge[s].cover >= 0.25) r[size_t(axis)].weak = r[size_t(axis)].value;
+        r[size_t(axis)].value = kNaN;
+      }
     }
     if (res.used == 2 || res.disagree) {
       r[size_t(axis)].a = -(m.edge[s0].position - ref.edge[s0].position);
@@ -2709,6 +2735,12 @@ inline double resolveReading(const std::vector<Reading>& winIn, int centre, doub
     return false;
   };
   auto confirmedByNeighbour = [&](double v) { return confirmedWithin(v, std::max(3.0, threshold / 2)); };
+  // A faint lone edge: kept only when it lies with the frames around and a neighbouring frame,
+  // read clearly, is at the same place.
+  if (!std::isfinite(r.value) && std::isfinite(r.weak) && !r.disagree) {
+    if (!context || std::abs(r.weak - mid) > threshold) return kNaN;
+    return confirmedByNeighbour(r.weak) ? r.weak : kNaN;
+  }
   // A wider reading that replaced a normal reading with a candidate of its own is kept when the
   // frame before or after reads the same. Otherwise the normal reading is decided instead, and
   // kept if a neighbouring frame confirms it: a wider strip or edge search can lock onto
@@ -2774,8 +2806,16 @@ inline double resolveReading(const std::vector<Reading>& winIn, int centre, doub
   if (std::abs(r.value - mid) <= threshold) return r.value;
   if (!before || !after) {
     // A cut can leave one isolated false edge on the first or last frame.
-    // Keep it only when its neighbour confirms the displacement.
-    return confirmedByNeighbour(r.value) ? r.value : kNaN;
+    // Keep it only when its neighbour confirms the displacement, or when it continues the steady
+    // movement of the next two frames (fast weave at the start or end of a clip). The nearer of
+    // the two may be a faint edge; the farther must be read clearly.
+    if (confirmedByNeighbour(r.value)) return r.value;
+    const int dir = before ? -1 : 1, j1 = centre + dir, j2 = centre + 2 * dir;
+    if (j2 < 0 || j2 >= int(win.size())) return kNaN;
+    const double v1 = std::isfinite(win[size_t(j1)].value) ? win[size_t(j1)].value : win[size_t(j1)].weak;
+    const double v2 = win[size_t(j2)].value;
+    if (!std::isfinite(v1) || !std::isfinite(v2) || std::abs(r.value - v1) > threshold) return kNaN;
+    return std::abs(2 * v1 - v2 - r.value) <= std::max(3.0, threshold / 2) ? r.value : kNaN;
   }
   // The same far-off position already lost to the opposite edge on nearby frames (two edges that
   // disagreed, the other one agreeing with the frames around): it is a line in the picture, here
@@ -3136,6 +3176,9 @@ struct Setup {
   // Perforations only: this axis follows the frame edges instead (Automatic, when frameMoves).
   bool edgeAxis[2] = {false, false};
   bool edgesFollowHoles = false;  // both aperture sides tracked the same sideways weave
+  // Perforations, Automatic: both side edges of the picture were found, so a sideways gate slip
+  // can be checked against the picture (followSlip).
+  bool slipSides = false;
   bool checkClippedPerforations = false;  // use the aperture when only clipped hole readings are doubtful
   // Perforations, Automatic: the frame lines, followed vertically when found.
   FrameLines lines;
@@ -3581,7 +3624,12 @@ Setup setupTrackingFrom(const std::vector<const G*>& raw, const std::vector<cons
     const bool weakVertical = !st.trusted[1] || st.cover[1] < 0.75;
     const bool pillarbox = std::isfinite(st.geometry.padPos[kLeft]) && std::isfinite(st.geometry.padPos[kRight]);
     const bool loneVertical = st.reference.edge[kTop].ok() != st.reference.edge[kBottom].ok();
-    if (weakVertical || (loneVertical && use[kTop] && use[kBottom])) {
+    // Both horizontal edges against a bright surround: on a print with picture
+    // beyond each frame line, these can be the far lips of the two lines, which
+    // belong to the neighbouring exposures and do not follow this frame.
+    const bool brightPair = use[kTop] && use[kBottom] && st.reference.edge[kTop].ok() && st.reference.edge[kBottom].ok() &&
+                            st.geometry.bright[kTop] && st.geometry.bright[kBottom];
+    if (weakVertical || (loneVertical && use[kTop] && use[kBottom]) || brightPair) {
       Geometry geometry = st.geometry;
       if (detectThinFrameEdges(geometry, edges, use, radius)) {
         bool outerLip = false;
@@ -3590,12 +3638,17 @@ Setup setupTrackingFrom(const std::vector<const G*>& raw, const std::vector<cons
           // the next exposure. Use the two inside lips when both lines
           // are verified. In a pillarboxed transfer keep the line centres
           // to avoid following changes in either shoulder.
-          const int s = st.reference.edge[kTop].ok() ? kTop : kBottom;
-          const double width = geometry.frameLineWidth[s];
-          const double outer = geometry.center[s] - 0.5 * inward(s) * width;
-          outerLip = std::abs(st.reference.edge[s].position - outer) <= std::max(3.0, 0.3 * width);
+          const auto atOuterLip = [&](int s) {
+            const double width = geometry.frameLineWidth[s];
+            const double outer = geometry.center[s] - 0.5 * inward(s) * width;
+            return std::abs(st.reference.edge[s].position - outer) <= std::max(3.0, 0.3 * width);
+          };
+          outerLip = loneVertical ? atOuterLip(st.reference.edge[kTop].ok() ? kTop : kBottom)
+                                  : atOuterLip(kTop) && atOuterLip(kBottom);
           geometry.useFrameLineCenters = pillarbox && outerLip;
         }
+        FGS_LOG("thin frame lines: top %.1f/%.1f bottom %.1f/%.1f, outer lips %d\n", geometry.center[kTop], geometry.frameLineWidth[kTop],
+                geometry.center[kBottom], geometry.frameLineWidth[kBottom], int(outerLip));
         if (weakVertical || outerLip) {
           const EdgeSet reference = measureEdges(*edges.front(), geometry, use, radius);
           const double cover = edgeCover(edges, geometry, reference, use, radius)[1];
@@ -3643,6 +3696,8 @@ Setup setupTrackingFrom(const std::vector<const G*>& raw, const std::vector<cons
     // the picture can belong to a soundtrack or to the scene itself.
     st.edgeAxis[a] = moves[size_t(a)] && track == kTrackAutomatic && a == 1;
   }
+  st.slipSides = track == kTrackAutomatic && st.track == kTrackPerforations && !st.edgeAxis[0] &&
+                 st.reference.edge[kLeft].ok() && st.reference.edge[kRight].ok() && use[kLeft] && use[kRight];
   // Automatic on perforated film: the frame lines, when found, hold the picture vertically.
   if (track == kTrackAutomatic && st.track == kTrackPerforations && st.strip.found) {
     st.lines = detectFrameLines(edges, raw, st.strip, st.strip.radius > 0 ? st.strip.radius : radius, &st.wideStrip);
@@ -3802,6 +3857,45 @@ inline void followFrameEdges(std::array<Reading, 2>& r, const std::array<Reading
     }
   }
 }
+
+// The picture's horizontal position from its two side edges, when both are read by the normal
+// search and agree within about a pixel; otherwise NaN. Side edges are often soft, and one of
+// them can be a soundtrack line, so a single frame on which they agree proves nothing alone.
+inline double agreeingSides(const Reading& e, int width) {
+  return e.supported() && !e.wide && std::abs(e.a - e.b) <= std::max(1.0, 0.0005 * width) ? e.value : kNaN;
+}
+
+// Perforations, horizontal: a gate slip. When the film jumps sideways in the gate by more than
+// `threshold`, the picture can land a little off its usual place against the holes (on one
+// print, a 17 px slip moved the picture about 1 px further than the holes). The holes alone
+// then leave that change as a jump in the picture. On frames within K after a slip, add the
+// change in the picture-to-hole offset (median over K frames each side, from frames whose two
+// side edges agree), in full at the slip and less on each frame after it, so the jump becomes a
+// drift over K frames. Frames further away keep the holes alone: the plugin sees K frames each
+// way, and a change that stayed for good could not be carried further. Clips without such a
+// slip, or without agreeing sides around it, are unchanged.
+// `win` holds the readings of frames t-2K+1 .. t+K-1; frame t is at index 2K-1.
+inline double followSlip(const std::vector<Reading>& win, int K, double threshold) {
+  const int c = 2 * K - 1;
+  if (int(win.size()) != 3 * K - 1) return 0;
+  const auto offset = [&](int i) {
+    const Reading& r = win[size_t(i)];
+    return std::isfinite(r.value) && std::isfinite(r.sides) ? r.sides - r.value : kNaN;
+  };
+  double add = 0;
+  for (int s = c - K + 1; s <= c; ++s) {
+    const double a = win[size_t(s - 1)].value, b = win[size_t(s)].value;
+    if (!std::isfinite(a) || !std::isfinite(b) || std::abs(b - a) <= threshold) continue;
+    std::vector<double> pre, post;
+    for (int j = s - K; j < s; ++j) if (std::isfinite(offset(j))) pre.push_back(offset(j));
+    for (int j = s; j < s + K; ++j) if (std::isfinite(offset(j))) post.push_back(offset(j));
+    if (pre.size() < 2 || post.size() < 2) continue;
+    add += (median(post) - median(pre)) * (1.0 - double(c - s) / K);
+  }
+  return add;
+}
+
+inline double slipThreshold(int width) { return std::max(8.0, 0.004 * width); }
 
 // If both perforation rows are cropped to slivers alongside fixed padding, a splice can
 // leave a biased reading from just one row. When the aperture confirms its position, use
@@ -4105,6 +4199,7 @@ std::array<Reading, 2> readFrame(const G& raw, const G& edge, const Setup& st, c
     if (wide > radius + 2 && wantsWide(e)) takeWide(e, readEdges(edge, st.geometry, st.reference, use, wide));
     followFrameEdges(r, e, st.edgeAxis, edge.width, edge.height);
   }
+  if (perf && st.slipSides) r[0].sides = agreeingSides(readEdges(edge, st.geometry, st.reference, use, radius)[0], edge.width);
   if (st.checkClippedPerforations && !r[1].pairedPerforations)
     checkClippedPerforationReading(r[1], readEdges(edge, st.geometry, st.reference, use, radius)[1], edge.height);
   if (perf && st.lines.found) {
@@ -4130,6 +4225,7 @@ inline std::vector<long> automaticSampleTimes(long first, long last) {
 // Never infer a soft aperture from a single line in the picture. Require
 // at least three sides with the same uniform surround, a stable size,
 // and consistent motion on the two opposite sides across the samples.
+// An axis is only newly trusted when the samples show it moving.
 template <class G>
 void considerBroadAperture(Setup& chosen, const std::vector<const G*>& edges, const bool use[4], int radius) {
   if (edges.size() < 4 || chosen.track != kTrackEdges || radius < 20) return;
@@ -4140,8 +4236,13 @@ void considerBroadAperture(Setup& chosen, const std::vector<const G*>& edges, co
   double low = kNaN, high = kNaN;
   int sides = 0;
   bool checkMotion[4] = {};
+  // Confirmed lines between exposures above and below the picture already hold
+  // the vertical axis. The soft search can still find the two side edges.
+  const auto& lines = chosen.geometry.frameLineWidth;
+  const bool linePair = lines[kTop] > 0 && lines[kBottom] > 0 && lines[kLeft] <= 0 && lines[kRight] <= 0;
   for (int s = 0; s < 4; ++s) {
-    if (!use[s] || chosen.geometry.frameLineWidth[s] > 0) return;
+    if (!use[s] || (lines[s] > 0 && !linePair)) return;
+    if (linePair && !vertical(s)) continue;
     double base = 0.;
     const Edge e = broadEdge(image, geo, s, radius, &base);
     // Soft, clean film base can look like digital padding when inspected
@@ -4158,17 +4259,39 @@ void considerBroadAperture(Setup& chosen, const std::vector<const G*>& edges, co
     geo.found[s] = geo.broad[s] = true;
     geo.center[s] = e.position;
   }
-  if (sides < 3 || high - low > 0.045) return;
+  if (sides < (linePair ? 2 : 3) || high - low > 0.045) return;
+  // A side the soft search misses can still hold a sharp edge that the normal search
+  // confirmed on every sample, such as the dark line between the picture and the
+  // perforations. Keep it, so one axis isn't left to a single edge.
+  for (int s = 0; s < 4; ++s) {
+    const Geometry& old = chosen.geometry;
+    if (geo.found[s] || !use[s] || !old.found[s] || old.broad[s] || old.margin[s] || std::isfinite(old.padPos[s])) continue;
+    geo.found[s] = true;
+    geo.bright[s] = old.bright[s];
+    geo.center[s] = old.center[s];
+    geo.frameLineWidth[s] = old.frameLineWidth[s];
+  }
+  geo.useFrameLineCenters = linePair && chosen.geometry.useFrameLineCenters;
   const EdgeSet ref = measureEdges(image, geo, use, radius);
   int count = 0;
   double minShift[4] = {}, maxShift[4] = {};
   int moved[4] = {};
+  // An axis the normal search could not trust is only taken from the soft edges when the
+  // picture moves on it across the samples. Otherwise soft-edge noise would be followed on an
+  // axis that holds still.
+  double axisLow[2] = {}, axisHigh[2] = {};
+  int axisMoved[2] = {};
   for (const auto* f : edges) {
     EdgeSet measured;
     const auto r = readEdges(*f, geo, ref, use, radius, &measured);
     if (!std::isfinite(r[0].value) || !std::isfinite(r[1].value)) continue;
     if (!r[0].supported() && !r[1].supported()) continue;
     ++count;
+    for (int a = 0; a < 2; ++a) {
+      axisLow[a] = std::min(axisLow[a], r[a].value);
+      axisHigh[a] = std::max(axisHigh[a], r[a].value);
+      axisMoved[a] += std::abs(r[a].value) >= 1.5;
+    }
     for (int s = 0; s < 4; ++s) {
       if (!checkMotion[s]) continue;
       const auto& e = measured.edge[s];
@@ -4183,11 +4306,14 @@ void considerBroadAperture(Setup& chosen, const std::vector<const G*>& edges, co
   if (count < int(edges.size()) - 1) return;
   for (int s = 0; s < 4; ++s)
     if (checkMotion[s] && (moved[s] < 2 || maxShift[s] - minShift[s] < 3.)) return;
+  bool trust[2];
+  for (int a : {0,1}) trust[a] = chosen.trusted[a] || (axisMoved[a] >= 2 && axisHigh[a] - axisLow[a] >= 3.);
+  if (!trust[0] && !trust[1]) return;
   chosen.geometry = std::move(geo);
   chosen.reference = ref;
   for (int a : {0,1}) {
-    chosen.cover[a] = double(count)/double(edges.size());
-    chosen.trusted[a] = true;
+    chosen.cover[a] = trust[a] ? double(count)/double(edges.size()) : 0.;
+    chosen.trusted[a] = trust[a];
   }
 }
 
