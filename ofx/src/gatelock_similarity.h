@@ -11,14 +11,15 @@ struct Similarity {
   float xx, xy, xOffset, yx, yy, yOffset;
   Similarity(const Frame& f, const Analysis& a, double scale) {
     const double px = (a.pivot[0]+.5)*scale-.5, py = (a.pivot[1]+.5)*scale-.5;
-    const double u = f.inverseA, v = f.inverseB;
-    const double c = (1-u)*px+v*py-f.dx*scale, d = (1-u)*py-v*px-f.dy*scale;
-    xx = float(u);
-    xy = float(-v);
+    // Source = A (out - pivot) + pivot - (dx, dy); a rotation and scale is the special case.
+    const double a11 = f.affine[0], a12 = f.affine[1], a21 = f.affine[2], a22 = f.affine[3];
+    const double c = px-a11*px-a12*py-f.dx*scale, d = py-a21*px-a22*py-f.dy*scale;
+    xx = float(a11);
+    xy = float(a12);
     xOffset = float(c);
-    yx = float(v/u);
-    yy = float(u+v*v/u);
-    yOffset = float(d-v*c/u);
+    yx = float(a21/a11);
+    yy = float(a22-a21*a12/a11);
+    yOffset = float(d-a21*c/a11);
   }
   // Rigid shift (dx, dy) + rotation correction `theta` (radians, positive CCW) about pivot (px, py).
   static Similarity fromShiftRotation(double dx, double dy, double theta, double px, double py) {

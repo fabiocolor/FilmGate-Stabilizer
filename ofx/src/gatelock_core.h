@@ -40,6 +40,10 @@ struct Frame {
   double probe[4] = {kNaN, kNaN, kNaN, kNaN};  // left, right, top, bottom
   std::vector<float> content;
   double inverseA = 1, inverseB = 0;  // reference-to-source similarity about the mark midpoint
+  // Output-to-source linear map about the pivot, row by row: a rotation and scale (version 3,
+  // from inverseA and inverseB) or any affine map (version 4, SceneLock's film-curl unwarp).
+  double affine[4] = {1, 0, 0, 1};
+  bool transforms() const { return affine[0] != 1 || affine[1] != 0 || affine[2] != 0 || affine[3] != 1; }
 };
 
 struct Analysis {
@@ -48,7 +52,8 @@ struct Analysis {
   int gate[4] = {0, 0, 0, 0};  // left, top, right, bottom
   double centers[4] = {0, 0, 0, 0};
   int radius = 24;
-  bool hasSimilarity = false;
+  bool hasSimilarity = false;  // version 3 or 4: a map per frame about `pivot`
+  bool hasAffine = false;      // version 4
   double pivot[2] = {0, 0};
   std::vector<Frame> frames;
 };
@@ -68,8 +73,10 @@ inline Analysis readAnalysis(std::istream& in, const std::string& path) {
   std::getline(in, line);
   if (!line.empty() && line.back() == '\r') line.pop_back();
   const bool content = line == "film-gate-stabilizer-ofx 2" || line == "gatelock-ofx 2";
-  const bool similarity = line == "film-gate-stabilizer-ofx 3" || line == "gatelock-ofx 3";
+  const bool affine = line == "film-gate-stabilizer-ofx 4";
+  const bool similarity = affine || line == "film-gate-stabilizer-ofx 3" || line == "gatelock-ofx 3";
   a.hasSimilarity = similarity;
+  a.hasAffine = affine;
   const bool legacyV1 = line == "film-gate-stabilizer-ofx 1" || line == "gatelock-ofx 1";
   if (!content && !similarity && !legacyV1) throw std::runtime_error(path + " is not a FilmGate Stabilizer tracking file");
   size_t expected = 0;
@@ -135,10 +142,23 @@ inline Analysis readAnalysis(std::istream& in, const std::string& path) {
       if (!std::isfinite(v)) throw std::runtime_error("non-finite content sample");
       fr.content.push_back(float(v));
     }
-    if (similarity && (!(s >> fr.inverseA >> fr.inverseB) ||
-        !std::isfinite(fr.inverseA) || !std::isfinite(fr.inverseB) ||
-        std::hypot(fr.inverseA-1, fr.inverseB) > .100000001))
-      throw std::runtime_error("invalid rotate-and-scale coefficients");
+    if (affine) {
+      // Rotation up to about 7 degrees, strain up to 12%: a picture lock, not a new framing.
+      for (double& v : fr.affine) if (!(s >> v) || !std::isfinite(v)) throw std::runtime_error("invalid affine coefficients");
+      const double identity[4] = {1, 0, 0, 1};
+      for (int k = 0; k < 4; ++k)
+        if (std::abs(fr.affine[k] - identity[k]) > .12) throw std::runtime_error("affine map too far from identity");
+      if (fr.affine[0] * fr.affine[3] - fr.affine[1] * fr.affine[2] <= 0) throw std::runtime_error("invalid affine coefficients");
+      fr.inverseA = fr.affine[0];
+      fr.inverseB = fr.affine[2];
+    } else if (similarity) {
+      if (!(s >> fr.inverseA >> fr.inverseB) ||
+          !std::isfinite(fr.inverseA) || !std::isfinite(fr.inverseB) ||
+          std::hypot(fr.inverseA-1, fr.inverseB) > .100000001)
+        throw std::runtime_error("invalid rotate-and-scale coefficients");
+      fr.affine[0] = fr.inverseA; fr.affine[1] = -fr.inverseB;
+      fr.affine[2] = fr.inverseB; fr.affine[3] = fr.inverseA;
+    }
     std::string extra;
     if (s >> extra) throw std::runtime_error("extra frame value: " + line);
     if (!std::isfinite(fr.dx) || !std::isfinite(fr.dy)) throw std::runtime_error("non-finite shift: " + line);

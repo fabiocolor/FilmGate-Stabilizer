@@ -631,7 +631,8 @@ void exportTracking(const std::string& path, const std::vector<FrameResult>& res
     bool bright[4] = {false, false, false, false};
     if (st) for (int k = 0; k < 4; ++k) if (st->geometry.found[k]) { centers[k] = st->geometry.center[k]; bright[k] = st->geometry.bright[k]; }
     char line[512];
-    out << "film-gate-stabilizer-ofx " << (rotated ? 3 : 1) << "\n# written by fgs_cli " FGS_VERSION ": live tracking, applied corrections\n";
+    const bool affine = analysis && analysis->hasAffine;
+    out << "film-gate-stabilizer-ofx " << (affine ? 4 : rotated ? 3 : 1) << "\n# written by fgs_cli " FGS_VERSION ": live tracking, applied corrections\n";
     out << "size " << width << " " << height << "\n";
     if (rotated) {
       const double scale = analysis ? double(width) / analysis->width : 1.;
@@ -652,7 +653,12 @@ void exportTracking(const std::string& path, const std::vector<FrameResult>& res
         const auto* frame = analysis && r.analysisIndex >= 0 && r.similarity ? &analysis->frames[size_t(r.analysisIndex)] : nullptr;
         const double a = frame ? frame->inverseA : std::cos(r.c.theta);
         const double b = frame ? frame->inverseB : -std::sin(r.c.theta);
-        std::snprintf(line, sizeof line, " %.17g %.17g", a, b);
+        if (affine) {
+          const double m[4] = {frame ? frame->affine[0] : a, frame ? frame->affine[1] : -b, frame ? frame->affine[2] : b, frame ? frame->affine[3] : a};
+          std::snprintf(line, sizeof line, " %.17g %.17g %.17g %.17g", m[0], m[1], m[2], m[3]);
+        } else {
+          std::snprintf(line, sizeof line, " %.17g %.17g", a, b);
+        }
         out << line;
       }
       out << "\n";
@@ -949,7 +955,7 @@ int main(int argc, char** argv) {
             r.c.dy = f.valid ? f.dy * s : 0.0;
             r.c.value[0] = r.c.dx; r.c.value[1] = r.c.dy;
             map.emplace(f, a, s);
-            if (f.valid && (f.inverseA != 1 || f.inverseB != 0)) {
+            if (f.valid && f.transforms()) {
               similarity = &*map;
               r.similarity = true;
               r.c.theta = std::atan2(-f.inverseB, f.inverseA);

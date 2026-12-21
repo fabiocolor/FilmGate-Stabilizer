@@ -1624,7 +1624,7 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
   const Frame& f = a.frames[size_t(index)];
   const double dx = f.valid ? f.dx * s : 0.0, dy = f.valid ? f.dy * s : 0.0;
   const Similarity map(f, a, s);
-  const Similarity* similarity = f.valid && (f.inverseA != 1 || f.inverseB != 0) ? &map : nullptr;
+  const Similarity* similarity = f.valid && f.transforms() ? &map : nullptr;
   applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, similarity, stream, time);
   return kOfxStatOK;
 }
