@@ -2,7 +2,7 @@
 
 Longer notes for each release are in [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
-## 1.5.0 (unreleased)
+## 1.5.0
 
 Added
 - **Track: Automatic**, the new default: perforations when they can be read,
@@ -34,6 +34,8 @@ Fixed
   jump. FilmGate now looks for the blurred edge where the neighbouring frames
   predict it, and holds a frame by its middle when its top and bottom edges
   disagree slightly.
+- Beside a thin frame line with the next frame showing behind it, FilmGate
+  could follow the top of the next frame. It now follows the picture's own edge.
 - Resolve Fusion could skip the last frame or try to read past the end of a clip.
 - Frame lines on Super 8 are no longer taken for extra perforations.
 - A false reading of partly cut-off perforations or frame lines is rejected.

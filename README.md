@@ -8,8 +8,8 @@ Free, open-source OFX plugin that removes gate weave from overscanned film, for
 DaVinci Resolve, Nuke, Natron, DustBuster+ and other OFX hosts. Built for
 archives, educators and small restoration projects.
 
-**1.5.0 is a release candidate.** The [latest published release](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest)
-has its own downloads. The instructions below describe the 1.5 source tree.
+**1.5.0 is the current release.** Download it from the [latest release](https://github.com/fabiocolor/FilmGate-Stabilizer/releases/latest).
+The [release notes](docs/RELEASE_NOTES.md) list what changed since 1.4.
 
 ![FilmGate Stabilizer 1.4 in DaVinci Resolve](assets/documentation/demo-1.4.webp)
 

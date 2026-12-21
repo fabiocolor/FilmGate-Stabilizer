@@ -1,10 +1,13 @@
 # Host compatibility
 
-## Version 1.5.0 (unreleased)
+## Version 1.5.0
 
-These checks used the release candidate with the default settings unless a
-control is named. We used overscans with visible film borders and a crop
-without borders to test manual tracking.
+The released installers were checked on 21 December 2026 with the automated
+tests under [The released build](#the-released-build) and compared with 1.4.0.
+The checks inside editing applications in the table below used the release
+candidate of 15 December with the default settings unless a control is named.
+We used overscans with visible film borders and a crop without borders to
+test manual tracking.
 
 | System | Host | What was checked |
 | --- | --- | --- |
@@ -44,44 +47,64 @@ An old reference value of zero now selects **Automatic**, which can change
 framing. To hold the first frame again, use **Choose Frame** and enter its
 number. Check a few frames around splices before replacing a previous render.
 
-### Automated and installation checks
+### The released build
 
-The CPU tests passed 174 scenarios on Windows, Linux and Apple silicon.
-They covered simultaneous shifts on both axes, sloping frame lines, a
-missing row of perforations, soft borders at the search limit and rotation
-with two off-centre marks. The Intel Mac build passed the same tests under
-Rosetta. CUDA on Windows and Metal on Apple silicon each passed 158 GPU
-scenarios, including a 6221 × 4704 render. The Linux CPU suite also passed
-with AddressSanitizer and UndefinedBehaviorSanitizer enabled.
+The installers for Windows x64, macOS (Apple silicon and Intel in one file) and
+Linux x86-64 were built from one source revision on 21 December 2026.
 
-The Linux installer passed a clean install and an upgrade from 1.4 in separate
-plugin directories. In isolated Wine environments, the Windows installer
-passed a clean install, an upgrade from 1.4 and an uninstall after each.
-All 26 installed bundle files matched the Windows build. The macOS package
-was unpacked and the universal plugin matched the tested build. Native
-installer runs on Windows and macOS remain unverified for 1.5.
+- **Renderers.** The CPU tests passed 167 scenarios on Windows, on Linux with
+  the plugin unpacked from the release archive, on Apple silicon and with the
+  Intel build under Rosetta. CUDA on Windows and Metal on Apple silicon each
+  passed 154 GPU scenarios. They cover simultaneous shifts on both axes,
+  sloping frame lines, a missing row of perforations, soft borders at the
+  search limit and rotation with two off-centre marks. With the larger scans
+  through 6K added, the CPU passed 101 scenarios on Linux and Apple silicon.
+- **Tracking files that rotate, scale or shear.** Version-3 and version-4
+  files were rendered on every one of those renderers and compared with
+  pixels computed independently. The largest difference was 0.000005 on a
+  scale of 0 to 1. **Correct Frame Size** renders through the same path.
+- **Command line.** The plugin and `fgs_cli` produced identical files in all
+  25 [parity cases](CLI_PARITY.md), 669 files, on Windows, macOS and Linux.
+  The 36 command-line checks and the rotation test passed on all three.
+- **Installers.** The Linux installer passed a clean install and an upgrade
+  from 1.4 in separate plugin directories, and the installed plugin loaded
+  and unloaded cleanly. In isolated Wine environments, the Windows installer
+  passed a clean install, an upgrade from 1.4 and an uninstall after each,
+  and all 26 installed files matched the Windows build. The macOS package was
+  unpacked: its universal plugin matched the tested build and its ad hoc
+  signature verified. Native installer runs on Windows and macOS remain
+  unverified for 1.5. The installers are not signed by a certificate.
 
+Not repeated on the released build: the sanitizer run, the large scans on
+CUDA and Metal, and every check inside an editing application. Those used the
+15 December candidate. The changes made after it have been run through the
+automated tests only: cement splices, gate slips, **Correct Frame Size**,
+version-4 tracking files and the picture's own edge beside a thin frame line.
 Resolve on macOS and Linux, DustBuster+ and physical Intel Mac hardware have
-not been verified with this version. Earlier host checks are listed below.
+not been verified with this version.
 
-### Changes since those checks
+### Compared with 1.4.0
 
-The tracking changes for cement splices and gate slips, **Correct Frame Size**,
-version-4 tracking files and [SceneLock](SCENELOCK.md) were added after the
-checks above. As of 21 December 2026 they have been checked on Linux x86-64
-only, on the CPU:
+We ran the released 1.4.0 and 1.5.0 plugins with their default settings on 19
+reference shots, and measured the film itself in the output: how far a frame
+edge, frame line or perforation moves from one frame to the next. Each figure
+is the 95th percentile, then the largest step, in pixels.
 
-- The three CTest cases and the synthetic tracking tests pass.
-- The plugin binary and `fgs_cli` produce identical files in all 25
-  [parity cases](CLI_PARITY.md), 669 files, including **Correct Frame Size**
-  and a version-4 tracking file. The 36 command-line checks pass.
-- With the default settings, 19 reference shots were compared frame by frame
-  with the build before these changes. One frame differs: on the Ellis Island
-  example, frame 87 sits 6 pixels below its neighbours in the scan. Its reading
-  used to be rejected and the jump left in; it is now corrected.
+| Result | Shots | Figures, 1.4.0 → 1.5.0 |
+|---|---|---|
+| Steadier | 11 | Steam whistle 0.36 / 4.43 → 0.31 / 0.55. Ellis Island top frame line 6.80 / 53.44 → 5.85 / 8.95. A 4K scan 2.69 / 2.76 → 0.31 / 0.33 sideways and 1.74 / 1.78 → 0.18 / 0.20 vertically. Two shots that 1.4.0 left moving vertically: 58.84 / 78.08 → 2.33 / 2.57 and 47.75 / 89.65 → 2.18 / 94.25. |
+| Unchanged | 1 | |
+| Frame height changes during the shot | 3 | 1.4.0 held one frame line and let the other move. 1.5.0 holds the middle. Top line 1.05 / 68.29 → 2.23 / 8.39 on the first shot. Top line 0.28 / 0.35 → 0.59 / 0.68 and bottom line 1.07 / 1.20 → 0.67 / 0.73 on the second. Bottom line 1.42 / 3.28 → 1.87 / 3.05 and top line 1.53 / 3.81 → 1.36 / 1.96 on the third. |
+| Slightly less steady | 4 | Top picture edge 0.94 / 1.60 → 1.02 / 1.99. Side edge 0.29 / 0.45 → 0.36 / 0.58. Side edge 0.08 / 0.19 → 0.12 / 0.27. Side edge 0.16 / 0.17 → 0.18 / 0.19, on a shot that became steadier vertically, 0.58 / 0.69 → 0.34 / 0.36. |
 
-Windows, macOS, the CUDA and Metal renderers and the editing applications have
-not been run again with these changes.
+In the four shots that lost, the difference is at most 0.08 pixels at the 95th
+percentile and 0.39 pixels in the largest step. In the last two of them 1.5.0
+leaves the sideways position as scanned. In the second shot that 1.4.0 left
+moving, one step of 94 pixels remains where the scan itself jumps 90.
+
+This comparison found one shot that was 0.5 pixels less steady on its top
+picture edge in an earlier 1.5.0 build. FilmGate was following the top of the next frame through a thin frame
+line. That is fixed in this release and covered by a test.
 
 ## Version 1.4.0
 

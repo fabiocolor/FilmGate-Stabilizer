@@ -2,7 +2,7 @@
 
 ## 1.5.0
 
-Unreleased. See [Host compatibility](TESTED.md) for the checks completed so far.
+Released on 21 December 2026. [Host compatibility](TESTED.md) lists what was checked and what was not.
 
 Start with the defaults. Check **Status** to see which edges or perforations FilmGate can follow.
 
@@ -18,6 +18,7 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 - **Tilted scans.** Keep both rows of perforations in view. FilmGate measures each side at its own height and follows the same section of the frame line through sideways movement. If a splice hides the holes, Automatic can use two picture edges that tracked the film together.
 - **Soft or cropped borders.** Automatic checks several sides of a soft aperture and can follow a moving strip of film only a few pixels wide. Where both sides have a clear outer wall, FilmGate can hold the picture centre through a change in aperture width.
 - **Torn perforations.** If a tight scan shows two partial holes, leave both picture edges visible. When the frame lines and the opposite margin are clear, Automatic can check the hole positions against the sides of the picture. If a tear hides a whole hole, try **Frame Edges** or place a **Custom Region** on an undamaged mark.
+- **The picture's own edges.** Where a thin frame line has the next frame showing behind it, FilmGate follows the edge of the picture and not the top of the next frame, which moves separately.
 - **Cement splices.** A splice can blur the frame lines for several frames. FilmGate now looks for the blurred edge where the neighbouring frames predict it. Picture content is used only to confirm or reject a frame-edge reading.
 - **Correct Frame Size** (off by default). On a shrunk or warped print the frame changes height from frame to frame, and a shift can hold only one frame line. Turn this on to also scale each frame vertically, by 2% at most, so both lines stay in place. It needs both frame lines, or the top and bottom frame edges, to be followed.
 - **One shot at a time.** A clip that runs across a cut is lined up with one reference frame, which pushes the next shot to the wrong place. Split a reel at its cuts, or use `--clip-range` in `fgs_cli`.
