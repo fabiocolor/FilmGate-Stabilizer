@@ -62,6 +62,7 @@ CHOICES = {
     "track": {"frame_edges": 0, "perforations": 1, "automatic": 2, "custom_region": 3},
     "perf_side": {"left": 0, "right": 1, "automatic": 2},
     "correct_rotation": {"off": 0, "on": 1},
+    "frame_size": {"off": 0, "on": 1},
     "frame_line": {"automatic": 0, "upper": 1, "lower": 2},
     "reference_mode": {"automatic": 0, "choose_frame": 1},
     "region1_mode": {"automatic": 0, "feature": 1, "horizontal": 2, "vertical": 3},

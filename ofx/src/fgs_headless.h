@@ -23,7 +23,7 @@ namespace fgsh {
 struct Params {
   int track = fgs::kTrackAutomatic;
   int perfSide = 2;  // Left, Right, Automatic
-  int referenceMode = 0, correctRotation = 0, frameLine = 0;
+  int referenceMode = 0, correctRotation = 0, frameLine = 0, frameSize = 0;
   int regionMode[2] = {0, 0};
   double regionX[2] = {50, 50}, regionY[2] = {92, 8}, regionSize[2] = {6, 6};
   int axes = 0;         // "axes": 0 Horizontal and Vertical, 1 Horizontal Only, 2 Vertical Only
@@ -72,7 +72,7 @@ inline fgs::Gray lumaRect(const Picture& im, int x0, int y0, int w, int h, bool 
 // ------------------------------------------------------------ live settings (liveSettings)
 struct LiveSettings {
   int track = fgs::kTrackAutomatic, perfSide = 2, axes = 0, fillGaps = 3, radius = 16, frameLine = 0;
-  bool automaticReference = true, correctRotation = false;
+  bool automaticReference = true, correctRotation = false, frameSize = false;
   fgs::RegionSpec regions[2];
   bool edge[4] = {true, true, true, true};
   double strength = 1;
@@ -85,6 +85,7 @@ inline LiveSettings liveSettings(const Params& p, const Clip& clip, double time,
   for (int k = 0; k < 4; ++k) ls.edge[k] = p.edge[k];
   ls.strength = p.strength;
   ls.correctRotation = p.correctRotation != 0;
+  ls.frameSize = p.frameSize != 0;
   ls.frameLine = p.frameLine;
   for (int k = 0; k < 2; ++k) {
     auto& region = ls.regions[k];
@@ -154,6 +155,7 @@ inline std::shared_ptr<LiveState> prepareLive(const LiveSettings& ls, const Clip
             : fgs::setupTracking(views, edgeViews, ls.track, ls.perfSide, ls.edge, ls.radius);
   if (state->lines.found) state->lines.choice = ls.frameLine;
   state->blackBars = fgs::blackBars(views);
+  fgs::measureTypicalHeight(static_cast<fgs::Setup&>(*state), views, edgeViews, ls.edge, ls.radius);
   return state;
 }
 
@@ -167,6 +169,7 @@ inline std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSe
 struct Correction {
   double theta = 0;  // applied counterclockwise rotation in radians
   double dx = 0, dy = 0;                         // applied shift (right, down), pixels
+  double scaleY = 1, pivotY = 0;                 // Correct Frame Size: source rows per output row, about this source row
   double measured[2] = {fgs::kNaN, fgs::kNaN};   // raw reading of this frame
   double resolved[2] = {fgs::kNaN, fgs::kNaN};   // after the frames-around decision
   double value[2] = {fgs::kNaN, fgs::kNaN};      // after gap filling
@@ -276,6 +279,12 @@ inline Correction liveCorrection(const LiveState& st, const LiveSettings& ls, co
     c.note = "this frame could not be measured and is left as it is";
   c.dx = fgs::appliedShift(st, 0, c.value[0], ls.strength, c.theta);
   c.dy = fgs::appliedShift(st, 1, c.value[1], ls.strength, c.theta);
+  if (ls.frameSize && ls.axes != 1 && st.trusted[1] && std::isfinite(c.value[1])) {
+    const bool own = std::isfinite(c.measured[1]) && c.resolved[1] == c.measured[1];
+    const double k = fgs::frameSizeScale(st, [&](long when) { return reading(when, 1); }, t, K, own, current.height);
+    c.scaleY = 1 + ls.strength * (k - 1);
+    c.pivotY = fgs::pairedMiddle(st) - c.dy;
+  }
   return c;
 }
 

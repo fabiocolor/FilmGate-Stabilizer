@@ -33,6 +33,22 @@ struct Similarity {
     s.yOffset = float(d - v * c / u);
     return s;
   }
+  // The same, then a vertical stretch of `sy` source rows per output row about source row `cy`
+  // (Correct Frame Size). The map stays affine, so the same two passes sample it.
+  static Similarity fromShiftRotationScale(double dx, double dy, double theta, double px, double py, double sy, double cy) {
+    const double u = std::cos(theta), v = -std::sin(theta);
+    const double c = (1 - u) * px + v * py - dx, d = (1 - u) * py - v * px - dy;
+    // Source x = u x - v y + c; source y = sy (v x + u y + d) + (1 - sy) cy.
+    const double a21 = sy * v, a22 = sy * u, t2 = sy * d + (sy == 1 ? 0.0 : (1 - sy) * cy);
+    Similarity s;
+    s.xx = float(u);
+    s.xy = float(-v);
+    s.xOffset = float(c);
+    s.yx = float(a21 / u);
+    s.yy = float(a22 + a21 * v / u);
+    s.yOffset = float(t2 - a21 * c / u);
+    return s;
+  }
 private:
   Similarity() = default;
 };

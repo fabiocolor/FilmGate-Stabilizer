@@ -3336,6 +3336,9 @@ struct Setup {
   // The sample frame the profiles come from: 0, the reference frame, unless that one is a
   // splice, a leader or a torn frame (see setupTracking).
   int profileSample = 0;
+  // Correct Frame Size: the typical height between the two followed horizontal edges on the
+  // sample frames, against the reference frame's (1: the same). NaN without such a pair.
+  double typicalHeight = kNaN;
 };
 
 // The wider search: two and a half times the normal one, at most 8% of the width.
@@ -4358,6 +4361,64 @@ std::array<Reading, 2> readFrame(const G& raw, const G& edge, const Setup& st, c
     useFrameLines(r[1], readLinesNearHoles(edge, raw, st, fl, radius, r[1].value));
   }
   return r;
+}
+
+// Correct Frame Size. The height of the frame between the two followed horizontal edges: the top
+// and bottom frame edges, or the two frame lines on perforated film. NaN when one edge is followed.
+inline double pairedHeight(const Setup& st) {
+  if (st.track == kTrackEdges && st.reference.edge[kTop].ok() && st.reference.edge[kBottom].ok())
+    return st.reference.edge[kBottom].position - st.reference.edge[kTop].position;
+  if (st.track == kTrackPerforations && st.lines.found && st.lines.choice == 0) return st.lines.separation();
+  return kNaN;
+}
+// The middle of that pair on the reference frame, the row the frame is scaled about.
+inline double pairedMiddle(const Setup& st) {
+  if (st.track == kTrackEdges) return 0.5 * (st.reference.edge[kTop].position + st.reference.edge[kBottom].position);
+  return 0.5 * (st.lines.center[0] + st.lines.center[1]);
+}
+// A frame's height against the reference frame's, from the two estimates of its vertical reading.
+// NaN unless both edges were read and differ by no more than two frame lines followed by their
+// middle may: a misread line (a splice, a flake in the border) fakes a large change of height.
+inline double heightRatio(const Setup& st, const Reading& r, int height) {
+  const double h = pairedHeight(st);
+  if (!std::isfinite(h) || !r.inRange || !std::isfinite(r.a) || !std::isfinite(r.b)) return kNaN;
+  if (std::abs(r.a - r.b) > 0.012 * height) return kNaN;
+  return 1 + (r.a - r.b) / h;
+}
+// Setup::typicalHeight from the sample frames, so frames are brought to the height the shot mostly
+// has rather than the reference frame's, and the picture keeps its size on average.
+template <class G>
+void measureTypicalHeight(Setup& st, const std::vector<const G*>& raw, const std::vector<const G*>& edges, const bool use[4], int radius) {
+  st.typicalHeight = kNaN;
+  if (!std::isfinite(pairedHeight(st)) || raw.size() != edges.size()) return;
+  std::vector<double> ratios;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    const Reading r = readFrame(*raw[i], *edges[i], st, use, radius)[1];
+    const double q = std::isfinite(r.value) ? heightRatio(st, r, raw[i]->height) : kNaN;
+    if (std::isfinite(q)) ratios.push_back(q);
+  }
+  if (!ratios.empty()) st.typicalHeight = median(ratios);
+}
+// Source rows per output row for frame `t` (Correct Frame Size): its own height when its vertical
+// reading is followed as measured (`own`), else the median of the frames around read with both
+// edges, else 1. `reading(when)` is a frame's vertical reading, outsideClip() beyond the clip.
+// At most 2% either way: film shrinks or warps by less.
+template <class ReadingAt>
+double frameSizeScale(const Setup& st, ReadingAt reading, long t, int K, bool own, int height) {
+  if (!std::isfinite(st.typicalHeight)) return 1;
+  double q = own ? heightRatio(st, reading(t), height) : kNaN;
+  if (!std::isfinite(q)) {
+    std::vector<double> around;
+    for (int j = -K; j <= K; ++j) {
+      if (!j) continue;
+      const Reading r = reading(t + j);
+      const double v = std::isfinite(r.value) ? heightRatio(st, r, height) : kNaN;
+      if (std::isfinite(v)) around.push_back(v);
+    }
+    if (around.empty()) return 1;
+    q = median(around);
+  }
+  return std::max(0.98, std::min(1.02, q / st.typicalHeight));
 }
 
 // The sample frames for an automatic reference: the middle of the clip first, where a splice is

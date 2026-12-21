@@ -108,6 +108,8 @@ const std::vector<ParamInfo>& paramTable() {
        "Use the left row, the right row, or let the tracker select the most reliable rows."},
       {"correct_rotation", "Correct Rotation", "choice", "off", 0, 1, {"Off", "On"}, {"off", "on"},
        "Remove tilt using matching rows, frame edges or two custom regions."},
+      {"frame_size", "Correct Frame Size", "choice", "off", 0, 1, {"Off", "On"}, {"off", "on"},
+       "Also scale each frame vertically so both frame lines hold when the frame height varies (shrinkage, warp)."},
       {"frame_line", "Frame Line", "choice", "automatic", 0, 2, {"Automatic (Both)", "Upper Only", "Lower Only"}, {"automatic", "upper", "lower"},
        "Select a single divider if damage makes the other one unreliable."},
       {"reference_mode", "Reference", "choice", "automatic", 0, 1, {"Automatic", "Choose Frame"}, {"automatic", "choose_frame"},
@@ -216,6 +218,7 @@ void setParam(fgsh::Params& p, const std::string& rawName, const std::string& va
     else if (name == "perf_side") p.perfSide = chosen;
     else if (name == "axes") p.axes = chosen;
     else if (name == "correct_rotation") p.correctRotation = chosen;
+    else if (name == "frame_size") p.frameSize = chosen;
     else if (name == "frame_line") p.frameLine = chosen;
     else if (name == "region1_mode") p.regionMode[0] = chosen;
     else if (name == "region2_mode") p.regionMode[1] = chosen;
@@ -254,7 +257,7 @@ std::string paramsJson(const fgsh::Params& p) {
   auto opt = [&](const char* name, int k) { for (const auto& i : t) if (!std::strcmp(i.name, name)) return i.keywords[size_t(k)]; return std::string(); };
   J j;
   j.s("track", opt("track", p.track)).s("perf_side", opt("perf_side", p.perfSide)).s("axes", opt("axes", p.axes)).n("search", p.search)
-      .s("correct_rotation", opt("correct_rotation", p.correctRotation)).s("frame_line", opt("frame_line", p.frameLine))
+      .s("correct_rotation", opt("correct_rotation", p.correctRotation)).s("frame_size", opt("frame_size", p.frameSize)).s("frame_line", opt("frame_line", p.frameLine))
       .s("region1_mode", opt("region1_mode", p.regionMode[0])).n("region1_x", p.regionX[0]).n("region1_y", p.regionY[0]).n("region1_size", p.regionSize[0])
       .s("region2_mode", opt("region2_mode", p.regionMode[1])).n("region2_x", p.regionX[1]).n("region2_y", p.regionY[1]).n("region2_size", p.regionSize[1])
       .s("reference_mode", opt("reference_mode", p.referenceMode)).i("reference", p.reference).b("edge_left", p.edge[0]).b("edge_right", p.edge[1]).b("edge_top", p.edge[2]).b("edge_bottom", p.edge[3])
@@ -470,6 +473,7 @@ Plugin controls (plugin names; '-' or '_' both work)
   --perf-side automatic|left|right    Perforation Side (default automatic)
   --axes both|horizontal|vertical     Correct (default both)
   --correct-rotation off|on           Correct Rotation (default off)
+  --frame-size off|on                 Correct Frame Size (default off)
   --frame-line automatic|upper|lower  Frame Line (default automatic)
   --search PCT                        Search Range (%), 0.1-15 (default 2.5)
   --reference-mode automatic|choose_frame   (default automatic)
@@ -916,8 +920,9 @@ int main(int argc, char** argv) {
         } else if (status.usable) {
           r.c = fgsh::liveCorrection(*state, ls, clip, current, double(t), readings);
           r.note = r.c.note;
-          if (r.c.theta) {
-            map.emplace(gatelock::Similarity::fromShiftRotation(r.c.dx, r.c.dy, r.c.theta, 0.5 * (current.width - 1), 0.5 * (current.height - 1)));
+          if (r.c.theta || r.c.scaleY != 1) {
+            map.emplace(gatelock::Similarity::fromShiftRotationScale(r.c.dx, r.c.dy, r.c.theta, 0.5 * (current.width - 1), 0.5 * (current.height - 1),
+                                                                     r.c.scaleY, r.c.pivotY));
             similarity = &*map;
             r.similarity = true;
           }
@@ -1024,7 +1029,7 @@ int main(int argc, char** argv) {
     for (const auto& r : results) {
       J f;
       f.i("frame", r.frame).s("input", r.input).raw("output", r.output.empty() ? "null" : jstr(r.output))
-          .n("dx", r.c.dx, 9).n("dy", r.c.dy, 9).n("rotation_radians", r.c.theta, 12).b("corrected", r.corrected).b("written", r.written);
+          .n("dx", r.c.dx, 9).n("dy", r.c.dy, 9).n("rotation_radians", r.c.theta, 12).n("scale_y", r.c.scaleY, 9).b("corrected", r.corrected).b("written", r.written);
       if (live) {
         J m, v;
         m.n("x", r.c.measured[0]).n("y", r.c.measured[1]);

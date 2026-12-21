@@ -64,7 +64,7 @@ def main():
     params = json.loads(r.stdout)["params"]
     names = {p["name"] for p in params}
     check(names == {"track", "perf_side", "axes", "search", "reference", "edge_left", "edge_right", "edge_top", "edge_bottom",
-                    "strength", "fill_gaps", "opaque_border", "lobes", "analysis", "matching", "offset", "correct_rotation",
+                    "strength", "fill_gaps", "opaque_border", "lobes", "analysis", "matching", "offset", "correct_rotation", "frame_size",
                     "frame_line", "reference_mode", "region1_mode", "region1_x", "region1_y", "region1_size",
                     "region2_mode", "region2_x", "region2_y", "region2_size"},
           "--list-params lists every plugin control by its plugin name")

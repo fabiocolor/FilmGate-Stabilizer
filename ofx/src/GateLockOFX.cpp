@@ -425,7 +425,7 @@ struct Instance {
   OfxImageClipHandle source = nullptr, output = nullptr;
   OfxParamHandle analysis = nullptr, matching = nullptr, offset = nullptr, lobes = nullptr, opaqueBorder = nullptr;
   OfxParamHandle track = nullptr, perfSide = nullptr, edge[4] = {nullptr, nullptr, nullptr, nullptr}, axes = nullptr,
-                 correctRotation = nullptr, frameLine = nullptr, referenceMode = nullptr, reference = nullptr, search = nullptr, strength = nullptr, fillGaps = nullptr, status = nullptr;
+                 correctRotation = nullptr, frameSize = nullptr, frameLine = nullptr, referenceMode = nullptr, reference = nullptr, search = nullptr, strength = nullptr, fillGaps = nullptr, status = nullptr;
   OfxParamHandle regionX[2] = {nullptr, nullptr}, regionY[2] = {nullptr, nullptr}, regionSize[2] = {nullptr, nullptr},
                  regionMode[2] = {nullptr, nullptr};
   std::string lastStatus, lastMessage;  // guarded by mutex
@@ -813,7 +813,7 @@ Sample wholeLuma(const Image& im, long frame) {
 
 struct LiveSettings {
   int track = 0, perfSide = 0, axes = 0, fillGaps = 3, radius = 16, frameLine = 0;
-  bool correctRotation = false;
+  bool correctRotation = false, frameSize = false;
   bool edge[4] = {true, true, true, true};
   fgs::RegionSpec regions[2];
   double strength = 1;
@@ -882,6 +882,9 @@ LiveSettings liveSettings(Instance& in, double time, int width, bool allowProbe 
   int rot = 0;
   check(params->paramGetValueAtTime(in.correctRotation, time, &rot), "correct rotation");
   ls.correctRotation = rot != 0;
+  int size = 0;
+  check(params->paramGetValueAtTime(in.frameSize, time, &size), "correct frame size");
+  ls.frameSize = size != 0;
   check(params->paramGetValueAtTime(in.frameLine, time, &ls.frameLine), "frame line");
   check(params->paramGetValueAtTime(in.fillGaps, time, &ls.fillGaps), "fill gaps");
   for (int k = 0; k < 4; ++k) { int v = 1; check(params->paramGetValueAtTime(in.edge[k], time, &v), "edge"); ls.edge[k] = v != 0; }
@@ -1049,6 +1052,7 @@ std::shared_ptr<LiveState> prepareLive(Instance& in, const LiveSettings& ls, con
     if (job->setup.lines.found && ls.frameLine >= 0 && ls.frameLine <= 2)
       job->setup.lines.choice = ls.frameLine;
     job->blackBars = fgs::blackBars(views);
+    fgs::measureTypicalHeight(job->setup, views, edgeViews, ls.edge, ls.radius);
     if (timingEnabled()) logLine("live: completed reference analysis");
   });
   const auto& setup = job->setup;
@@ -1243,7 +1247,7 @@ std::array<fgs::Reading, 2> measureLive(const LiveState& st, const LiveSettings&
   return r;
 }
 
-std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const LiveSettings& ls, const Image& current, double time, std::string& note) {
+std::array<double, 4> liveCorrection(Instance& in, const LiveState& st, const LiveSettings& ls, const Image& current, double time, std::string& note) {
   const long t = std::lround(time);
   // Both axes, rotation and gap filling inspect the same current image. Reuse
   // its measurement for this render only, even when another render overlaps.
@@ -1311,7 +1315,8 @@ std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const Li
     for (int j = -K; j <= K; ++j) win.push_back(inClip(when + j) ? lookup(when + j, when + j == t ? &current : nullptr)[0] : fgs::outsideClip());
     return fgs::resolveAngle(win, K);
   };
-  std::array<double, 3> out{fgs::kNaN, fgs::kNaN, fgs::kNaN};
+  // Horizontal and vertical value, rotation, and (Correct Frame Size) source rows per output row.
+  std::array<double, 4> out{fgs::kNaN, fgs::kNaN, fgs::kNaN, 1.0};
   for (int axis = 0; axis < 2; ++axis) {
     if (!st.trusted[axis] || (axis == 0 ? ls.axes == 2 : ls.axes == 1)) continue;
     out[size_t(axis)] = resolved(t, axis);
@@ -1389,6 +1394,11 @@ std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const Li
         if (j != 0 && inClip(t + j)) v[size_t(j + n)] = resolvedAngle(t + j);
       out[2] = fgs::bridge(v, n);
     }
+  }
+  if (ls.frameSize && ls.axes != 1 && st.trusted[1] && std::isfinite(out[1])) {
+    auto vertical = [&](long when) { return inClip(when) ? lookup(when, when == t ? &current : nullptr)[1] : fgs::outsideClip(); };
+    const double measured = vertical(t).value;
+    out[3] = fgs::frameSizeScale(st.setup, vertical, t, K, std::isfinite(measured) && out[1] == measured, current.height());
   }
   if (!std::isfinite(out[0]) && !std::isfinite(out[1])) note = "this frame could not be measured; it is left as it is";
   return out;
@@ -1554,9 +1564,12 @@ OfxStatus renderPixels(OfxImageEffectHandle e, Instance& in, const Image& src, c
     const double dy = ls.axes == 1 || !st->trusted[1] ? 0.0 : fgs::appliedShift(st->setup, 1, c[1], ls.strength, theta);
     if (!note.empty()) logLine("live: frame %.0f: %s", time, note.c_str());
     logLine("live: frame %.0f correction %+.3f %+.3f px (rot %+.4f deg)", time, dx, dy, theta * 180.0 / kPi);
-    const bool useRot = std::abs(theta) > 1e-6;
+    const double scaleY = dy == 0.0 ? 1.0 : 1 + ls.strength * (c[3] - 1);
+    if (scaleY != 1) logLine("live: frame %.0f frame size %.5f", time, scaleY);
+    const bool useRot = std::abs(theta) > 1e-6 || scaleY != 1;
     if (useRot) {
-      const auto sim = Similarity::fromShiftRotation(dx, dy, theta, 0.5 * (src.width() - 1), 0.5 * (src.height() - 1));
+      const auto sim = Similarity::fromShiftRotationScale(dx, dy, theta, 0.5 * (src.width() - 1), 0.5 * (src.height() - 1),
+                                                          scaleY, scaleY != 1 ? fgs::pairedMiddle(st->setup) - dy : 0.0);
       applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, &sim, stream, time);
     } else {
       applyShift(src, dst, dx, dy, lobes, opaqueBorder != 0, nullptr, stream, time);
@@ -1755,6 +1768,9 @@ void defineParams(OfxImageEffectHandle e) {
          {"Left", "Right", "Automatic"}, 2);
   choice("axes", "Correct", "Which movement to remove.", {"Horizontal and Vertical", "Horizontal Only", "Vertical Only"}, 0);
   choice("correct_rotation", "Correct Rotation", "Remove gate rock/tilt using matching perforation rows, frame edges, or two custom regions.",
+         {"Off", "On"}, 0);
+  choice("frame_size", "Correct Frame Size", "Also scale each frame vertically so both frame lines, or the top and bottom frame edges, "
+         "hold still when the frame height varies (shrinkage, warp). Resamples the picture slightly.",
          {"Off", "On"}, 0);
   check(params->paramDefine(ps, kOfxParamTypeDouble, "search", &p), "define search");
   setString(p, kOfxPropLabel, "Search Range (%)");
@@ -1973,6 +1989,7 @@ OfxStatus entry(const char* action, const void* handle, OfxPropertySetHandle in,
       for (int k = 0; k < 4; ++k) check(params->paramGetHandle(ps, edgeNames[k], &instance->edge[k], nullptr), edgeNames[k]);
       check(params->paramGetHandle(ps, "axes", &instance->axes, nullptr), "axes param");
       check(params->paramGetHandle(ps, "correct_rotation", &instance->correctRotation, nullptr), "correct rotation param");
+      check(params->paramGetHandle(ps, "frame_size", &instance->frameSize, nullptr), "correct frame size param");
       check(params->paramGetHandle(ps, "frame_line", &instance->frameLine, nullptr), "frame line param");
       const char* rxNames[2] = {"region1_x", "region2_x"};
       const char* ryNames[2] = {"region1_y", "region2_y"};
