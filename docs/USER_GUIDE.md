@@ -132,6 +132,15 @@ gain from correcting it, only measurement noise to add.
 **Correct Rotation.** Off (default) or On. Removes small gate rock/tilt using
 matching perforation rows, frame edges, or two custom regions.
 
+**Correct Frame Size.** Off (default) or On. On a shrunk or warped print the
+height of the frame changes from frame to frame, by a few pixels on a 2K scan. A
+shift can then hold only one frame line: the other one moves. Turn this on to
+also scale each frame vertically, so both frame lines, or the top and bottom
+frame edges, stay in place. It needs both of them to be followed, changes the
+height by 2% at most, and keeps the picture's size on average. The scale is
+applied in the same resample as the shift. Leave it off when one line is enough:
+it resamples the picture slightly.
+
 **Search Range (%).** How far an edge may move from its place on the reference
 frame, as a percentage of the frame width. The default, 2.5%, is about 50 pixels
 on a 2K scan. Raise it for prints that jump a lot, such as the Ellis Island
@@ -214,7 +223,8 @@ default, 32, keeps the most detail.
 ### Tracking File (Optional)
 
 Leave it empty. It is for a tracking file written by
-the [command-line analyzer](ANALYZER.md); when one is chosen, it replaces the
+the [command-line analyzer](ANALYZER.md), by `fgs_cli` or by
+[SceneLock](SCENELOCK.md); when one is chosen, it replaces the
 plugin's own measurement. In Resolve, paste the full path into **Tracking
 File**. Some versions also show a **Browse** button.
 **Find Tracking Frame → Match by Image** needs at least two
@@ -233,6 +243,9 @@ readable gate edges; for footage with only one, choose **Use Frame Numbers**.
 | The scan shows no film border, only the picture (or the picture inside black bars) | Nothing to lock onto: don't use the plugin on this clip |
 | Nothing changes at all (Resolve) | Read **Status** at the top of the controls |
 | Status names edges, but the picture still weaves (Resolve) | Match the timeline to the scan. Disable any edge that belongs to the picture or use Perforations if the holes are visible |
+| One frame line holds still while the other moves | The frame height varies along the print. Turn on **Correct Frame Size** |
+| The clip runs across a cut and the second shot is pushed to one side | Use the plugin on one shot at a time |
+| Heavy weave and no border FilmGate can read | Try [SceneLock](SCENELOCK.md) on that shot |
 | A scan that was already steady moves very slightly | Measurement has a floor of about a tenth of a pixel. Lower **Strength**, correct one direction only, or leave such scans without the plugin |
 
 ## Messages
@@ -295,4 +308,5 @@ any frames it treated as misreads or filled in, and the GPU path used:
 - Windows: `%TEMP%\film-gate-stabilizer-ofx.log`
 
 Set `FGS_OFX_LOG` to another path, or to `off`. `FGS_OFX_TIMING=1` adds timings.
-Please attach the log to issue reports.
+Please attach the log to issue reports. [Feedback and footage](FEEDBACK.md)
+explains what else helps and how to send frames.

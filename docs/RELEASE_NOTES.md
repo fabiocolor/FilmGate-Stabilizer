@@ -18,6 +18,9 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 - **Tilted scans.** Keep both rows of perforations in view. FilmGate measures each side at its own height and follows the same section of the frame line through sideways movement. If a splice hides the holes, Automatic can use two picture edges that tracked the film together.
 - **Soft or cropped borders.** Automatic checks several sides of a soft aperture and can follow a moving strip of film only a few pixels wide. Where both sides have a clear outer wall, FilmGate can hold the picture centre through a change in aperture width.
 - **Torn perforations.** If a tight scan shows two partial holes, leave both picture edges visible. When the frame lines and the opposite margin are clear, Automatic can check the hole positions against the sides of the picture. If a tear hides a whole hole, try **Frame Edges** or place a **Custom Region** on an undamaged mark.
+- **Cement splices.** A splice can blur the frame lines for several frames. FilmGate now looks for the blurred edge where the neighbouring frames predict it. Picture content is used only to confirm or reject a frame-edge reading.
+- **Correct Frame Size** (off by default). On a shrunk or warped print the frame changes height from frame to frame, and a shift can hold only one frame line. Turn this on to also scale each frame vertically, by 2% at most, so both lines stay in place. It needs both frame lines, or the top and bottom frame edges, to be followed.
+- **One shot at a time.** A clip that runs across a cut is lined up with one reference frame, which pushes the next shot to the wrong place. Split a reel at its cuts, or use `--clip-range` in `fgs_cli`.
 - **Rendering.** FilmGate can reuse measurements across simultaneous renders of the same frames. CPU shifts use smaller working buffers and retain the default 32-lobe filter.
 
 ### Batch rendering
@@ -25,6 +28,21 @@ Start with the defaults. Check **Status** to see which edges or perforations Fil
 The optional [`fgs_cli`](CLI.md) tool applies the live controls to DPX and
 OpenEXR sequences. Use `--dry-run` to check the clip range and output plan.
 You can also save a track and apply it by frame number in an OFX host.
+
+### SceneLock (experimental)
+
+[SceneLock](SCENELOCK.md) is a separate tool for the shots with no frame edge or
+perforation that FilmGate can read. It stabilizes on the picture, keeps the
+camera's pan and the frame's own position, and takes out the shake, the
+rotation wobble and the warp from film curl. Every run also writes a restore
+file: apply it to the stabilized frames to put the original movement back. The
+plugin and `fgs_cli` apply both files. It has been checked on two shots so far.
+
+### Feedback
+
+There are now issue forms for a shot that is not steady, for installing and
+loading problems, and for suggestions. [Feedback and footage](FEEDBACK.md)
+explains what to include and how to send a few seconds of a scan privately.
 
 ### Opening a project saved in 1.4
 

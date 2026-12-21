@@ -1,0 +1,73 @@
+name: A shot is not steady
+description: FilmGate leaves a shot unchanged, corrects it badly, or makes it worse.
+labels: ["footage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Reports about real scans are how FilmGate improves.
+        This page is public. Do not paste private download links here; see
+        [how to send footage](https://github.com/fabiocolor/FilmGate-Stabilizer/blob/main/docs/FEEDBACK.md#sending-footage).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and on which frames. For example "the picture jumps sideways at frames 505 to 517" or "nothing changes".
+    validations:
+      required: true
+  - type: textarea
+    id: scan
+    attributes:
+      label: The scan
+      description: Film gauge, frame size in pixels, file format, and which film borders are visible (perforations on one or both sides, frame lines, picture edges).
+      placeholder: "16 mm, 2368 x 1712, 10-bit DPX. Perforations on the left, frame lines top and bottom."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FilmGate version
+      description: The release you installed, or the commit if you built it yourself.
+      placeholder: "1.5.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you ran it
+      options:
+        - DaVinci Resolve
+        - Nuke
+        - Natron
+        - DustBuster+
+        - fgs_cli (command line)
+        - Another OFX host
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host version, operating system and GPU
+      placeholder: "Resolve Studio 21.2 on Windows 11, RTX 4070"
+  - type: textarea
+    id: status
+    attributes:
+      label: Status line and settings
+      description: The text of the Status line in Resolve (or the message on the node), and any control you changed from its default.
+      placeholder: "Status: Following right+top edges. Search Range 5%, everything else default."
+  - type: textarea
+    id: log
+    attributes:
+      label: Plugin log or command-line summary
+      description: Drag the plugin log here, or the JSON summary from `fgs_cli --analyze-only --json`. Both hold measurements only, no pictures. Where to find them is in the feedback guide.
+  - type: textarea
+    id: picture
+    attributes:
+      label: A picture of the problem
+      description: A screenshot of one whole frame with its borders helps a lot. A short clip is better still. Only attach what you are allowed to make public.
+  - type: checkboxes
+    id: frames
+    attributes:
+      label: Frames
+      options:
+        - label: I can send a few seconds of the original scan privately.

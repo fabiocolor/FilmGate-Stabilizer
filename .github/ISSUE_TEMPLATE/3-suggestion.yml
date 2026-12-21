@@ -1,0 +1,16 @@
+name: Suggestion or comment
+description: Something that would make the plugin or the command line easier to use, or a note on how you use it.
+labels: ["feedback"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Your suggestion or comment
+      description: What you were trying to do, and what would have helped. Notes on what already works well are welcome too.
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: How you use FilmGate
+      description: Optional. The host or the command line, the kind of film, and where stabilization sits in your work.

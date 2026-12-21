@@ -29,6 +29,13 @@ DPX, half- and full-precision OpenEXR and conversions in both directions.
 The 37 files without a live comparison comprise 31 tracking-file frames and
 six frames passed through when the selected row of perforations was missing.
 
+Three cases were added on 21 December 2026 and run with the native Linux
+build: **Correct Frame Size** on two scans, one of which scales all 31 target
+frames (by 0.05% to 0.41%), and a version-4 tracking file with a different
+shift, rotation, stretch and shear on every frame. All 93 files matched, and so
+did the 62 live translations. The 22 earlier cases and the 36 command-line
+checks were run again on the same build and still pass.
+
 The included examples were checked against the native Linux build and the
 portable Linux distribution. The additional scans used the portable module
 and nine target frames per scan at each of two settings. Recreating those

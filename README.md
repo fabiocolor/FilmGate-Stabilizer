@@ -38,6 +38,9 @@ One effect does everything, with no separate analysis pass needed:
 - **Custom Region** follows one or two features that you position on the scan.
   Use **Correct Rotation** when the gate rocks, or select a single **Frame
   Line** if one of the dividers is damaged.
+- **Correct Frame Size (optional):** on a shrunk or warped print the frame
+  changes height from frame to frame. This also scales each frame vertically so
+  both frame lines hold still.
 - **Continuity and gap filling:** checks every frame against its neighbours to
   reject single-edge misreads while keeping real slips at splices, and bridges
   short unreadable gaps.
@@ -53,6 +56,10 @@ One effect does everything, with no separate analysis pass needed:
   on DPX and OpenEXR sequences or single frames without an OFX host, with every
   plugin control as a flag and a JSON summary for batch work
   ([docs/CLI.md](docs/CLI.md)).
+- **SceneLock (experimental):** a separate tool for the shots with no border
+  FilmGate can read. It stabilizes on the picture, keeps the camera move, and
+  writes a restore file that puts the original movement back
+  ([docs/SCENELOCK.md](docs/SCENELOCK.md)).
 
 ## What it does
 
@@ -162,8 +169,13 @@ Most scans need nothing more. If something looks wrong:
   border): turn that edge off in the **Edges** group.
 - **You want another frame's framing:** set **Reference Frame** to that frame.
   Choose a clean one, away from splices.
+- **One frame line holds and the other moves:** turn on **Correct Frame Size**.
+- **The clip runs across a cut:** use FilmGate on one shot at a time.
 - **The picture slides along with the camera:** the scan probably shows no film
-  border. FilmGate can't help with this clip.
+  border. FilmGate can't follow this clip. [SceneLock](docs/SCENELOCK.md) may.
+
+Still not steady? [Tell us](docs/FEEDBACK.md). A report about a real scan is the
+most useful thing you can send.
 
 ## Plugin controls
 
@@ -174,13 +186,14 @@ Most scans need nothing more. If something looks wrong:
 | Perforation Side | Which side the perforations are on, or Automatic. |
 | Correct | Horizontal and vertical, or one direction only. |
 | Correct Rotation | Off (default) or on: also removes small gate rotation. |
+| Correct Frame Size | Off (default) or on: also scales each frame vertically so both frame lines hold still when the frame height varies. |
 | Search Range (%) | How far an edge may move from the reference frame, as a percentage of the frame width. |
 | Reference | **Automatic** (default) works from the middle of the clip, away from the splices at its ends. **Choose Frame** uses the Reference Frame. |
 | Reference Frame | The frame whose position is kept. Every other frame is lined up with it. Changing it sets Reference to Choose Frame. |
 | **Edges** group | Left, Right, Top and Bottom Edge: turn off any edge that is not a real frame edge. |
 | **Custom Region** group | Where to look when Track is **Custom Region**: one or two boxes placed on a border, corner or perforation. |
 | **Advanced** group | Frame Line, Strength (animatable), Fill Gaps, Fill Exposed Edges and Resampling Lobes (2–32). |
-| **Tracking File (Optional)** | Leave empty for live tracking, or paste a path to a `FilmGateStabilizer.ofx.txt` from the [CLI analyzer](docs/ANALYZER.md). |
+| **Tracking File (Optional)** | Leave empty for live tracking, or paste a path to a `FilmGateStabilizer.ofx.txt` from the [CLI analyzer](docs/ANALYZER.md), `fgs_cli` or [SceneLock](docs/SCENELOCK.md). |
 
 Full details are in the [user guide](docs/USER_GUIDE.md).
 
@@ -205,6 +218,17 @@ Full details are in the [user guide](docs/USER_GUIDE.md).
 The plugin writes a diagnostic log (edges found, per-frame shifts, GPU path,
 errors). Its location is in the [user guide](docs/USER_GUIDE.md#plugin-log).
 Please attach it when reporting a problem.
+
+## Feedback and footage
+
+FilmGate is tested on the scans we have, and yours are different. If a shot is
+not steady, or the plugin or `fgs_cli` is awkward to use,
+[open an issue](https://github.com/fabiocolor/FilmGate-Stabilizer/issues/new/choose).
+There is a form for each kind of report.
+
+[Feedback and footage](docs/FEEDBACK.md) says what to include, how to send
+measurements without any picture, and how to share a few seconds of a scan
+privately. Footage sent privately stays private.
 
 ## Headless command line
 
@@ -241,11 +265,8 @@ you can support the work on [Ko-fi](https://ko-fi.com/fabiocolor) or
 [PayPal](https://paypal.me/fabiocolor). Any help is welcome, and thank you. You
 can also report a bug or contribute a fix.
 
-- Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues)
-- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Headless CLI](docs/CLI.md) · [Release notes](docs/RELEASE_NOTES.md)
-
-If you report a compatibility issue, include the host version, operating system,
-GPU and scan dimensions.
+- Issues: [GitHub Issues](https://github.com/fabiocolor/FilmGate-Stabilizer/issues) · [Feedback and footage](docs/FEEDBACK.md)
+- Docs: [User guide](docs/USER_GUIDE.md) · [Install guide](docs/INSTALL.md) · [Examples](docs/EXAMPLES.md) · [CLI analyzer](docs/ANALYZER.md) · [Headless CLI](docs/CLI.md) · [SceneLock](docs/SCENELOCK.md) · [Release notes](docs/RELEASE_NOTES.md)
 
 ## Licence
 

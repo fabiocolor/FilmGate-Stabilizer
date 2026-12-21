@@ -16,6 +16,7 @@ same frames and compares the encoded files byte for byte.
 - [Output](#output)
 - [JSON summary](#json-summary)
 - [Tracking data](#tracking-data)
+- [Reels, cuts and movie files](#reels-cuts-and-movie-files)
 - [Exit status](#exit-status)
 - [Parity with the plugin](#parity-with-the-plugin)
 - [Limits](#limits)
@@ -101,6 +102,7 @@ clamped.
 | `--track` | Track | `automatic`, `frame_edges`, `perforations`, `custom_region` | `automatic` |
 | `--perf-side` | Perforation Side | `automatic`, `left`, `right` | `automatic` |
 | `--correct-rotation` | Correct Rotation | `off`, `on` | `off` |
+| `--frame-size` | Correct Frame Size | `off`, `on` | `off` |
 | `--frame-line` | Frame Line | `automatic`, `upper`, `lower` | `automatic` |
 | `--reference-mode` | Reference | `automatic`, `choose_frame` | `automatic` |
 | `--region1-mode` | Region 1 Type | `automatic`, `feature`, `horizontal`, `vertical` | `automatic` |
@@ -170,7 +172,7 @@ the same object to a file as well. It is printed on failure too. Fields:
 | `derived` | `mode` (`live` or `tracking_file`), search radius in pixels, initial reference frame, sample frames, context reach |
 | `backend`, `threads` | `cpu`, and the threads the shift uses |
 | `tracking` | tracking status, selected source, reliable axes, visible black bars, `reference_frame_used`, each edge found (position, dark or bright surround), the perforation strip, sample frames read, frames measured |
-| `frames[]` | per target: `frame`, `input`, `output`, applied `dx`/`dy` (pixels, right and down), `rotation_radians`, `corrected`, `written`, `measured` (raw reading), `decided` (after the neighbour check and gap filling), `filled`, `rejected_as_misread`, `note`, `error`, `timings_ms` (read, track, shift, write) |
+| `frames[]` | per target: `frame`, `input`, `output`, applied `dx`/`dy` (pixels, right and down), `rotation_radians`, `scale_y` (Correct Frame Size: source rows per output row, 1 when unchanged), `corrected`, `written`, `measured` (raw reading), `decided` (after the neighbour check and gap filling), `filled`, `rejected_as_misread`, `note`, `error`, `timings_ms` (read, track, shift, write) |
 | `counts` | targets, corrected, left unchanged, written, failed, frames decoded |
 | `timings_ms`, `total_ms` | decode, tracking, shift and write totals; wall time |
 | `warnings[]`, `errors[]` | plain-language messages (the plugin's own warning texts where it has one) |
@@ -189,12 +191,42 @@ the format:
 - `.csv`: `frame, dx, dy, corrected, measured_x, measured_y, resolved_x,
   resolved_y, filled_x, filled_y, rejected_x, rejected_y, rotation_radians, note`;
 - `.json`: the per-frame part of the summary with the settings;
-- `.ofx.txt` uses version 1 for translations or version 3 for a rotation or
-  similarity transform. Choose it under **Tracking File
+- `.ofx.txt` uses version 1 for translations, version 3 for a rotation or
+  similarity transform, or version 4 when it replays a version-4 file (an
+  affine map per frame, as [SceneLock](SCENELOCK.md) writes). The vertical
+  scale of **Correct Frame Size** is not exported yet. Choose it under **Tracking File
   (Optional)** in the plugin with **Find Tracking Frame → Use Frame Numbers** (set
   **Tracking Frame Offset** to file frame minus timeline frame), or pass it back
   to `fgs_cli --analysis FILE --matching frame_numbers`. The shifts are the
   applied ones, including the chosen strength and axes.
+
+## Reels, cuts and movie files
+
+**One shot at a time.** Every frame is lined up with one reference frame. Across
+a cut, the next shot can sit somewhere else on the film and would be pushed to
+the first shot's position. Give each shot its own run with `--clip-range` and
+`--frames`:
+
+```sh
+fgs_cli /scans/reel1 -o /renders/reel1_fgs --clip-range 1001-1240 --frames 1001-1240
+fgs_cli /scans/reel1 -o /renders/reel1_fgs --clip-range 1241-1622 --frames 1241-1622
+```
+
+`fgs_cli` does not find the cuts itself.
+
+**Movie files.** `fgs_cli` reads DPX and OpenEXR only. Convert a ProRes or other
+movie file to DPX first, at full size. FFmpeg does it without scaling:
+
+```sh
+ffmpeg -i reel1.mov -start_number 1001 /scans/reel1/reel1.%07d.dpx
+```
+
+Check the bit depth and colour of the first frame against the movie before a
+long run.
+
+**A report for an issue.** `--analyze-only` with `--json` and `--export-tracking`
+measures a shot and writes no frames. The two files hold numbers only and are
+what to attach to a report: see [Feedback and footage](FEEDBACK.md).
 
 ## Exit status
 

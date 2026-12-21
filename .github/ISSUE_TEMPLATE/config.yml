@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to send feedback and footage
+    url: https://github.com/fabiocolor/FilmGate-Stabilizer/blob/main/docs/FEEDBACK.md
+    about: What to include in a report, and how to share a few frames privately.
+  - name: User guide
+    url: https://github.com/fabiocolor/FilmGate-Stabilizer/blob/main/docs/USER_GUIDE.md
+    about: Controls, Status messages and what to try when a shot is not steady.

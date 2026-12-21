@@ -64,6 +64,25 @@ installer runs on Windows and macOS remain unverified for 1.5.
 Resolve on macOS and Linux, DustBuster+ and physical Intel Mac hardware have
 not been verified with this version. Earlier host checks are listed below.
 
+### Changes since those checks
+
+The tracking changes for cement splices and gate slips, **Correct Frame Size**,
+version-4 tracking files and [SceneLock](SCENELOCK.md) were added after the
+checks above. As of 21 December 2026 they have been checked on Linux x86-64
+only, on the CPU:
+
+- The three CTest cases and the synthetic tracking tests pass.
+- The plugin binary and `fgs_cli` produce identical files in all 25
+  [parity cases](CLI_PARITY.md), 669 files, including **Correct Frame Size**
+  and a version-4 tracking file. The 36 command-line checks pass.
+- With the default settings, 19 reference shots were compared frame by frame
+  with the build before these changes. One frame differs: on the Ellis Island
+  example, frame 87 sits 6 pixels below its neighbours in the scan. Its reading
+  used to be rejected and the jump left in; it is now corrected.
+
+Windows, macOS, the CUDA and Metal renderers and the editing applications have
+not been run again with these changes.
+
 ## Version 1.4.0
 
 The macOS, Windows x64 and Linux x86-64 installers were checked on a clean installation and as an upgrade from 1.3.

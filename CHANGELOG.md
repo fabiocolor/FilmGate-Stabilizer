@@ -12,6 +12,14 @@ Added
 - Warning for letterbox and pillarbox bars.
 - **Custom Region** tracking, **Correct Rotation** and **Frame Line**.
 - **Perforation Side: Automatic**, which uses both rows when they match.
+- **Correct Frame Size**, off by default: also scales each frame vertically so
+  both frame lines hold still on a shrunk or warped print.
+- [SceneLock](docs/SCENELOCK.md) (experimental), a separate tool for shots with
+  no border FilmGate can read. It stabilizes on the picture, keeps the camera
+  move and writes a restore file that puts the original movement back.
+- Tracking file version 4, which holds an affine map for each frame.
+- [Feedback and footage](docs/FEEDBACK.md): issue forms and a guide to
+  reporting a shot and sharing frames privately.
 - [`fgs_cli`](docs/CLI.md) for batch stabilization of DPX and OpenEXR frames.
   It supports the live controls, tracking files, dry runs, analysis without
   rendering, JSON summaries and export of shifts and rotation.
@@ -22,6 +30,10 @@ Fixed
 - The analyzer closes the video decoder when a read stops early. A long
   error report from FFmpeg can no longer block the next frame.
 - Thin black scanner borders could hold the tracker still while the film moved.
+- A cement splice that blurs the frame lines for several frames made the picture
+  jump. FilmGate now looks for the blurred edge where the neighbouring frames
+  predict it, and holds a frame by its middle when its top and bottom edges
+  disagree slightly.
 - Resolve Fusion could skip the last frame or try to read past the end of a clip.
 - Frame lines on Super 8 are no longer taken for extra perforations.
 - A false reading of partly cut-off perforations or frame lines is rejected.

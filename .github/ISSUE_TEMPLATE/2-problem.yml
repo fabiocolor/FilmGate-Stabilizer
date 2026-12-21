@@ -1,0 +1,43 @@
+name: Installing, loading or crashing
+description: The installer fails, the host does not list the plugin, a render fails, or the command line reports an error.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what you got. Copy any error message exactly.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FilmGate version
+      description: The release you installed, or the commit if you built it yourself.
+      placeholder: "1.5.0"
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host and version
+      placeholder: "DaVinci Resolve Studio 21.2, or fgs_cli"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and GPU
+      placeholder: "macOS 15.2, Apple M2"
+    validations:
+      required: true
+  - type: textarea
+    id: scan
+    attributes:
+      label: The scan, if one is involved
+      description: Frame size in pixels and file format.
+  - type: textarea
+    id: log
+    attributes:
+      label: Plugin log or command-line output
+      description: Drag the plugin log here, or paste the command you ran and its JSON summary. Where to find the log is in the feedback guide.

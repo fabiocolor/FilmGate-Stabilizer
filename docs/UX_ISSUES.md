@@ -16,6 +16,13 @@ each one, and how the fix was checked. Newest first.
 | 9 | 4K does not play in real time | Computers without Metal or an NVIDIA GPU | Documented |
 | 10 | Interlaced material | Hosts that send separate fields | Documented |
 | 11 | A tracking file with Match by Image leaves frames uncorrected | Footage with one readable edge | Documented |
+| 12 | A whole reel in one clip: later shots are pushed sideways or left uncorrected | All hosts, `fgs_cli` | Documented |
+| 13 | A movie file cannot be given to `fgs_cli` | `fgs_cli` | Documented |
+| 14 | One frame line holds still and the other moves | Shrunk or warped prints | Fixed: **Correct Frame Size** |
+| 15 | The picture jumps at a cement splice | All hosts | Improved, some frames remain |
+| 16 | A flash fogs the border and the picture jolts | All hosts | Open |
+| 17 | Dark shots are left unchanged | All hosts | Documented |
+| 18 | Heavy weave over damaged borders: nothing to follow | All hosts | New tool: SceneLock |
 
 ## 1. FilmGate is missing from Resolve's list on Linux
 
@@ -109,6 +116,78 @@ Match by Image identifies a frame from at least two readable gate edges. On the
 steam-whistle footage only the right edge is readable, so frames were left
 uncorrected and Status showed *Tracking file: no match here*. Use **Find Tracking
 Frame → Use Frame Numbers** for such footage, or leave the tracking file empty.
+
+## Reports from outside footage
+
+Issues 12 to 18 come from the first scans sent by someone outside the project:
+four reels, 38 shots, run shot by shot and reviewed by eye. They are the reason
+for the [feedback guide](FEEDBACK.md).
+
+## 12. A whole reel in one clip
+
+FilmGate lines every frame up with one reference frame. On a reel with ten
+shots, the reference came from one shot. Another shot was printed about 45
+pixels to the side, so FilmGate moved it over, and its bright frames were left
+uncorrected. Run shot by shot, the same shot was corrected on every frame.
+
+**Documented:** use the plugin on one shot at a time; in `fgs_cli`, give each
+shot its own `--clip-range`. Neither finds the cuts for you. Whether `fgs_cli`
+should detect cuts itself is open: tell us if you need it.
+
+## 13. Movie files and `fgs_cli`
+
+The reels arrived as movie files. `fgs_cli` reads DPX and OpenEXR only,
+so each reel had to be converted first.
+
+**Documented:** the [command-line guide](CLI.md#reels-cuts-and-movie-files) gives
+the FFmpeg command. Reading movie files directly is open.
+
+## 14. One frame line holds, the other moves
+
+On two reels the height between the top and bottom frame lines changed by up to
+5 pixels from frame to frame in the scan itself, while the width held. A shift
+cannot hold both lines. FilmGate held the top one and the bottom one moved more
+than before.
+
+**Fix:** **Correct Frame Size**, off by default, also scales each frame
+vertically so both lines stay in place.
+**Checked:** in `fgs_cli` and in the plugin through the parity host, which
+produce identical frames. Judged by eye on one shot.
+
+## 15. Cement splices
+
+A shot opened on a cement splice that blurred the frame lines for seven frames.
+FilmGate rejected those readings and the picture jumped.
+
+**Improved:** a blurred frame edge is looked for again where the neighbouring
+frames predict it, and a frame whose top and bottom edges disagree slightly is
+held by its middle. The shot is steadier, but several frames near the splice
+still move. The frame is also warped there, which no shift can undo:
+**Correct Frame Size** helps.
+
+## 16. Flashes
+
+A light flash fogged the dark border beside one picture edge for two frames.
+The edge reading slid about 6 pixels and the picture jolted.
+
+**Open.** Every rule tried so far either missed the flash or made another scan
+worse, so none was kept. Reports with other examples would help.
+
+## 17. Dark shots
+
+Three dark shots show no frame edge that can be told from the border. FilmGate
+leaves them unchanged and says so.
+
+**Documented:** this is the intended behaviour. FilmGate does not guess from the
+picture.
+
+## 18. Heavy weave over damaged borders
+
+Some shots have no film reference worth following at all.
+
+**New tool:** [SceneLock](SCENELOCK.md) stabilizes such a shot on the picture,
+keeps the camera move and can be undone. It is experimental and separate from
+the plugin's own tracking.
 
 ## Edge cases that behaved correctly
 

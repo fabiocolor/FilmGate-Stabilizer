@@ -17,6 +17,7 @@ import argparse
 import filecmp
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -56,7 +57,29 @@ CASES = [
     # Tracking file written by fgs_cli itself, applied with Use Frame Numbers (filled in below).
     ("night-tracking-file-frame-numbers", "night/dpx10", ["--analysis", "{export}", "--matching", "frame_numbers",
                                                           "--frames", "86400-86430"]),
+    # Correct Frame Size: a vertical scale about the middle of the frame, in the same resample.
+    ("night-frame-size", "night/dpx10", ["--frame-size", "on", "--frames", "86400-86430"]),
+    ("muralla-frame-size-edges", "muralla/dpx10", ["--frame-size", "on", "--track", "frame_edges", "--frames", "86400-86430"]),
+    # Version-4 tracking file (an affine map per frame, as scenelock.py writes), made below.
+    ("night-affine-tracking-file", "night/dpx10", ["--analysis", "{affine}", "--matching", "frame_numbers",
+                                                   "--frames", "86400-86430"]),
 ]
+
+
+def write_affine_file(path, first, count, width, height):
+    """A version-4 tracking file with a different small shift, rotation, stretch and shear on every frame."""
+    px, py = 0.5 * (width - 1), 0.5 * (height - 1)
+    lines = ["film-gate-stabilizer-ofx 4", "# written by cli_parity.py", f"size {width} {height}", "border_tone dark",
+             f"gate 0 0 {width} {height}", f"centers 0.000000 {width:.6f} 0.000000 {height:.6f}", "probe_radius 24",
+             f"frames {count}", f"pivot {px:.12g} {py:.12g}"]
+    for k in range(count):
+        t = 0.008 * math.sin(0.9 * k)
+        sx, sy, shear = 1 + 0.012 * math.sin(0.5 * k + 1), 1 + 0.015 * math.cos(0.7 * k), 0.006 * math.sin(1.3 * k)
+        a11, a12 = sx * math.cos(t), -math.sin(t) + shear
+        a21, a22 = math.sin(t), sy * math.cos(t)
+        dx, dy = 3.7 * math.sin(0.8 * k), 2.9 * math.cos(1.1 * k)
+        lines.append(f"{first + k} {first + k} {dx:.9f} {dy:.9f} 1 nan nan nan nan {a11:.12g} {a12:.12g} {a21:.12g} {a22:.12g}")
+    path.write_text("\n".join(lines) + "\n")
 
 CHOICES = {
     "track": {"frame_edges": 0, "perforations": 1, "automatic": 2, "custom_region": 3},
@@ -229,11 +252,15 @@ def main():
     # A tracking file for the tracking-file case, written by fgs_cli itself.
     subprocess.run([str(a.build / "fgs_cli"), str(a.fixtures / "night/dpx10"), "--track", "perforations", "--analyze-only",
                     "--export-tracking", str(export), "--quiet", "--compact"], check=True, capture_output=True)
+    affine = a.work / "night-affine.ofx.txt"
+    night = json.loads(subprocess.run([str(a.build / "fgs_cli"), str(a.fixtures / "night/dpx10"), "--dry-run", "--quiet", "--compact"],
+                                      check=True, capture_output=True, text=True).stdout)["input"]
+    write_affine_file(affine, night["first"], night["count"], night["width"], night["height"])
     results = []
     for name, rel, args in CASES:
         if a.case and name not in a.case:
             continue
-        args = [x.replace("{export}", str(export)) for x in args]
+        args = [x.replace("{export}", str(export)).replace("{affine}", str(affine)) for x in args]
         res = run_case(name, rel, args, a.build, plugin, a.fixtures, a.work)
         results.append(res)
         status = "MATCH" if res["ok"] else "DIFFER"
