@@ -9,6 +9,7 @@ The command line and the OFX plugin share tracking and resampling code.
 The [parity check](#parity-with-the-plugin) runs both render paths on the
 same frames and compares the encoded files byte for byte.
 
+- [Download](#download)
 - [Build](#build)
 - [Quick start](#quick-start)
 - [Inputs, targets and context](#inputs-targets-and-context)
@@ -20,6 +21,22 @@ same frames and compares the encoded files byte for byte.
 - [Exit status](#exit-status)
 - [Parity with the plugin](#parity-with-the-plugin)
 - [Limits](#limits)
+
+## Download
+
+Each [release](https://github.com/fabiocolor/FilmGate-Stabilizer/releases) has
+the program ready to run, separate from the plugin installers:
+
+| Platform | File |
+| --- | --- |
+| Windows x64 | `fgs-cli-VERSION-windows-x64.zip` |
+| macOS 12 or later, Apple silicon and Intel | `fgs-cli-VERSION-macos-universal.tar.gz` |
+| Linux x86-64, glibc 2.28 or later | `fgs-cli-VERSION-linux-x86_64.tar.gz` |
+
+Check the file against `SHA256SUMS.txt` from the same release, unpack it and
+run `fgs_cli --version`. Put the folder on your `PATH` to call it from anywhere.
+The program is unsigned. If macOS blocks a copy downloaded with a browser, run
+`xattr -d com.apple.quarantine fgs_cli`.
 
 ## Build
 

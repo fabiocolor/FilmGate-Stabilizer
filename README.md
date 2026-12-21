@@ -242,7 +242,9 @@ fgs_cli /scans/reel1/reel1.%07d.dpx -o /renders/reel1_fgs --frames 1001-1100
 
 Neighbouring frames are read for tracking, only the target frames are written,
 the input folder is never written to, and a JSON summary (settings, per-frame
-corrections, timings, warnings) goes to stdout. See [docs/CLI.md](docs/CLI.md).
+corrections, timings, warnings) goes to stdout. Download the `fgs-cli` archive
+for your platform from the [releases page](https://github.com/fabiocolor/FilmGate-Stabilizer/releases).
+See [docs/CLI.md](docs/CLI.md).
 
 ## Build from source
 

@@ -269,7 +269,7 @@ def main():
     report = {
         "plugin": str(plugin),
         "plugin_sha256": sha256(plugin),
-        "cli_sha256": sha256(a.build / "fgs_cli"),
+        "cli_sha256": sha256(next(p for p in (a.build / "fgs_cli", a.build / "fgs_cli.exe") if p.is_file())),
         "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "all_match": bool(results) and all(r["ok"] for r in results),
         "cases": results,
