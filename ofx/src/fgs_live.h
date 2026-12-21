@@ -694,7 +694,9 @@ Edge frameLineEdge(const G& g, int side, double center, double width, int radius
   const int reach = std::min(radius, std::max(8, g.height / 52));
   Edge line = findLine(g, center, reach, dark, halfMax, lo, hi, width);
   if (!line.ok() && reach < radius) line = findLine(g, center, radius, dark, halfMax, lo, hi, width);
-  if (!line.ok() || std::abs(line.width - width) > std::max(3.0, 0.4 * width)) {
+  // A soft line measures thicker or thinner from frame to frame (and the gap between exposures
+  // changes with the frame spacing), while its inner lip, which is followed, stays sharp.
+  if (!line.ok() || std::abs(line.width - width) > std::max(3.0, 0.75 * width)) {
     const double depth = side == kTop ? center : g.height - center;
     if (depth - 0.5 * width > 4) return {};
     // At the border one lip may be all that remains. Require it across most of the scan.
@@ -2605,7 +2607,10 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
     const int s0 = axis * 2, s1 = s0 + 1;
     // When both already verified aperture edges are independently registered, a modest
     // change of frame height should hold the midpoint instead of switching between edges.
-    const bool paired = axis == 1 && geo.pairedAperture && m.edge[s0].sectionsMatched && m.edge[s1].sectionsMatched;
+    // Two thin lines between exposures move apart and together as the frame spacing varies along
+    // a print; the frame is held by its middle there too.
+    const bool paired = axis == 1 && ((geo.pairedAperture && m.edge[s0].sectionsMatched && m.edge[s1].sectionsMatched) ||
+                                      (geo.frameLineWidth[s0] > 0 && geo.frameLineWidth[s1] > 0));
     const AxisResult res = solveAxis(m.edge[s0], m.edge[s1], ref.edge[s0], ref.edge[s1], radius, axis ? g.height : g.width, paired);
     r[size_t(axis)].value = res.shift;
     if (res.used == 1) {
@@ -2616,7 +2621,7 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
       // quarter of the side, is not followed: it is usually a line in the picture standing in for
       // an edge that is not there (after a cut, in a dark scene).
       if (r[size_t(axis)].quality < 0.5 || m.edge[s].cover < 0.25) {
-        if (r[size_t(axis)].quality >= 0.45 && m.edge[s].cover >= 0.25) r[size_t(axis)].weak = r[size_t(axis)].value;
+        if (r[size_t(axis)].quality >= 0.2 && m.edge[s].cover >= 0.25) r[size_t(axis)].weak = r[size_t(axis)].value;
         r[size_t(axis)].value = kNaN;
       }
     }
@@ -2646,15 +2651,12 @@ std::array<Reading, 2> readEdges(const G& g, const Geometry& geo, const EdgeSet&
 // identical. Let the picture vote for an existing gate reading, never supply a
 // new track. Compare separate interior bands so a moving subject cannot vote
 // for the whole image. Both crops have the same origin.
-inline double confirmEndShift(const Gray& here, const Gray& next, const Reading& gate,
-                              double neighbour, int radius, int height) {
+inline std::vector<double> interiorVerticalVotes(const Gray& here, const Gray& next,
+                                                 double neighbour, int reach, double minQ) {
+  std::vector<double> votes;
   const int w = here.width, h = here.height;
   if (w != next.width || h != next.height || w < 70 || h < 64 ||
-      !std::isfinite(neighbour)) return kNaN;
-  const int reach = std::min(h / 4, radius * 2);
-  if (reach < 4) return kNaN;
-  const double tolerance = std::max(2.0, height * 0.003);
-  std::vector<double> votes;
+      !std::isfinite(neighbour) || reach < 4 || reach * 3 >= h) return votes;
   for (int i = 0; i < 7; ++i) {
     const int x0 = here.x0 + w * i / 7, x1 = here.x0 + w * (i + 1) / 7;
     auto profile = [&](const Gray& im, int inset) {
@@ -2667,8 +2669,16 @@ inline double confirmEndShift(const Gray& here, const Gray& next, const Reading&
     };
     double q = 0;
     const double shift = bestShift(profile(here, 0), profile(next, reach), reach, &q);
-    if (std::isfinite(shift) && q >= 0.75) votes.push_back(neighbour + shift);
+    if (std::isfinite(shift) && q >= minQ) votes.push_back(neighbour + shift);
   }
+  return votes;
+}
+
+inline double confirmEndShift(const Gray& here, const Gray& next, const Reading& gate,
+                              double neighbour, int radius, int height) {
+  const int reach = std::min(here.height / 4, radius * 2);
+  const auto votes = interiorVerticalVotes(here, next, neighbour, reach, 0.75);
+  const double tolerance = std::max(2.0, height * 0.003);
   for (double candidate : {gate.value, gate.a, gate.b}) {
     if (!std::isfinite(candidate)) continue;
     int agree = 0;
@@ -2676,6 +2686,147 @@ inline double confirmEndShift(const Gray& here, const Gray& next, const Reading&
     if (agree >= 5) return candidate;
   }
   return kNaN;
+}
+
+// Confirm an isolated vertical gate slip (rejected lone edge or disagreeing opposite edges)
+// against independent interior bands of the resolved neighbouring frame(s).
+inline double confirmVerticalSlip(const Gray& here, const Gray* prev, double valPrev,
+                                  const Gray* next, double valNext, const Reading& gate,
+                                  int radius, int wideRadius, int height, bool isEnd) {
+  if (!(gate.disagree || (std::isfinite(gate.value) && gate.quality >= 0.7))) return kNaN;
+  const int reach = std::min(here.height / 4, std::max(radius * 2, wideRadius));
+  const double minQ = isEnd ? 0.75 : 0.80;
+  const auto vPrev = (prev && std::isfinite(valPrev)) ? interiorVerticalVotes(here, *prev, valPrev, reach, minQ) : std::vector<double>{};
+  const auto vNext = (next && std::isfinite(valNext)) ? interiorVerticalVotes(here, *next, valNext, reach, minQ) : std::vector<double>{};
+  if (vPrev.size() < 5 && vNext.size() < 5) return kNaN;
+  const double baseTol = std::max(2.0, height * 0.003);
+  for (double candidate : {gate.value, gate.a, gate.b}) {
+    if (!std::isfinite(candidate)) continue;
+    auto countAgree = [&](const std::vector<double>& votes, double nb) {
+      const double tol = std::max(baseTol, 0.20 * std::abs(candidate - nb));
+      int n = 0;
+      for (double v : votes) n += std::abs(v - candidate) <= tol;
+      return n;
+    };
+    const int aPrev = vPrev.size() >= 5 ? countAgree(vPrev, valPrev) : -1;
+    const int aNext = vNext.size() >= 5 ? countAgree(vNext, valNext) : -1;
+    if (aPrev < 5 && aNext < 5) continue;
+    // When both neighbours have strong picture consensus, neither may contradict the candidate.
+    if (aPrev >= 0 && aNext >= 0) {
+      const double mPrev = median(vPrev), mNext = median(vNext);
+      const double tPrev = std::max({baseTol, 10.0, 0.20 * std::abs(candidate - valPrev)});
+      const double tNext = std::max({baseTol, 10.0, 0.20 * std::abs(candidate - valNext)});
+      if (std::abs(mPrev - candidate) > tPrev || std::abs(mNext - candidate) > tNext) continue;
+    }
+    return candidate;
+  }
+  return kNaN;
+}
+
+// Predict a rigid whole-frame vertical shift from resolved neighbour(s) when the normal edge search
+// lost a splice-blurred or wide-jump frame. Requires tight consensus across interior bands.
+inline double predictRigidVerticalShift(const Gray& here, const Gray* prev, double valPrev,
+                                        const Gray* next, double valNext,
+                                        int radius, int wideRadius, int height) {
+  const int reach = std::min(here.height / 4, std::max(radius * 2, wideRadius));
+  const bool haveBoth = prev && std::isfinite(valPrev) && next && std::isfinite(valNext);
+  auto consensus = [&](const Gray* nb, double val, double minQ, int minBands, double maxSpread) -> double {
+    if (!nb || !std::isfinite(val)) return kNaN;
+    auto votes = interiorVerticalVotes(here, *nb, val, reach, minQ);
+    if (int(votes.size()) < minBands) return kNaN;
+    std::sort(votes.begin(), votes.end());
+    if (votes.back() - votes.front() > maxSpread) return kNaN;
+    return median(votes);
+  };
+  if (haveBoth) {
+    const double sp = std::max(4.0, 0.004 * height);
+    const double p0 = consensus(prev, valPrev, 0.85, 5, sp);
+    const double p1 = consensus(next, valNext, 0.85, 5, sp);
+    if (std::isfinite(p0) && std::isfinite(p1) && std::abs(p0 - p1) <= std::max(10.0, 0.008 * height))
+      return 0.5 * (p0 + p1);
+    return kNaN;
+  }
+  const double sp = std::max(3.0, 0.003 * height);
+  if (prev && std::isfinite(valPrev)) return consensus(prev, valPrev, 0.90, 6, sp);
+  if (next && std::isfinite(valNext)) return consensus(next, valNext, 0.90, 6, sp);
+  return kNaN;
+}
+
+// Locate a splice-blurred vertical frame edge in a narrow window around an interior-predicted shift.
+// Returns the actual measured frame edge shift only when a straight edge is confirmed there.
+template <class G>
+double recoverSoftVerticalEdge(const G& hereEdge, const Geometry& geo, const EdgeSet& ref,
+                               const bool use[4], double predY, int height) {
+  if (!std::isfinite(predY)) return kNaN;
+  const int localR = std::max(14, int(std::lround(0.012 * height)));
+  const double maxDiff = std::max(6.0, 0.005 * height);
+  double found[2] = {kNaN, kNaN};
+  for (int k = 0; k < 2; ++k) {
+    const int side = kTop + k;
+    // A thin frame line is followed by its inner lip, an edge like any other here.
+    if (!use[side] || !geo.found[side] || !ref.edge[side].ok() ||
+        geo.margin[side] || geo.broad[side]) continue;
+    const double predPos = ref.edge[side].position - predY;
+    const int c = int(std::lround(predPos));
+    const int lo = geo.lo(side), hi = geo.hi(side);
+    const int first = std::max(hereEdge.y0, c - localR - 2);
+    const int n = std::min(hereEdge.y0 + hereEdge.height, c + localR + 3) - first;
+    if (n < 9 || c < hereEdge.y0 || c >= hereEdge.y0 + hereEdge.height || hi - lo < 8) continue;
+    const int sections = std::max(1, std::min(24, (hi - lo) / 8));
+    std::vector<double> pos, str, at;
+    for (int s = 0; s < sections; ++s) {
+      const int a = lo + (hi - lo) * s / sections, b = lo + (hi - lo) * (s + 1) / sections;
+      auto profile = crossProfile(hereEdge, side, first, n, a, b);
+      if (!geo.bright[side]) {
+        const int left = std::clamp(7 - first, 0, n - 1);
+        const int right = std::clamp(height - 8 - first, left, n - 1);
+        if (left && profile.front() < 0.1 && profile[left] > 0.1)
+          std::fill(profile.begin(), profile.begin() + left, profile[left]);
+        if (right < n - 1 && profile.back() < 0.1 && profile[right] > 0.1)
+          std::fill(profile.begin() + right + 1, profile.end(), profile[right]);
+      }
+      Edge part = edgeInProfile(profile, first, side, geo.bright[side]);
+      if (part.ok()) { pos.push_back(part.position); str.push_back(part.strength); at.push_back(0.5 * (a + b)); }
+    }
+    if (pos.empty()) continue;
+    std::vector<double> sorted = str;
+    std::sort(sorted.begin(), sorted.end());
+    const double clear = 0.35 * sorted[size_t(0.9 * (sorted.size() - 1))];
+    std::vector<double> kept, keptStr, keptAt;
+    for (size_t i = 0; i < pos.size(); ++i)
+      if (str[i] >= clear) { kept.push_back(pos[i]); keptStr.push_back(str[i]); keptAt.push_back(at[i]); }
+    if (int(kept.size()) < std::max(2, sections / 4)) continue;
+    const double typical = median(keptStr);
+    if (typical < 0.10 * ref.edge[side].strength) continue;
+    const double centre = 0.5 * (lo + hi);
+    auto fit = [&](const std::vector<char>& u, double& a0, double& a1) {
+      double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (size_t i = 0; i < kept.size(); ++i) if (u[i]) {
+        const double x = keptAt[i] - centre;
+        sw += 1; sx += x; sy += kept[i]; sxx += x * x; sxy += x * kept[i];
+      }
+      const double det = sw * sxx - sx * sx;
+      a1 = det > 1e-9 ? (sw * sxy - sx * sy) / det : 0.0;
+      a0 = sw > 0 ? (sy - a1 * sx) / sw : kNaN;
+    };
+    std::vector<char> u(kept.size(), 1);
+    double a0 = kNaN, a1 = 0;
+    const double mid = median(kept);
+    for (size_t i = 0; i < kept.size(); ++i) u[i] = std::abs(kept[i] - mid) <= 5.0 + 0.02 * std::abs(keptAt[i] - centre);
+    fit(u, a0, a1);
+    int agree = 0;
+    for (size_t i = 0; i < kept.size(); ++i) { u[i] = std::abs(kept[i] - (a0 + a1 * (keptAt[i] - centre))) <= 3.5; agree += u[i]; }
+    if (agree * 10 < int(kept.size()) * 6 || agree < 2 || double(agree) / double(sections) < 0.50) continue;
+    fit(u, a0, a1);
+    if (!std::isfinite(a0) || std::abs(a1) > 0.05) continue;
+    const double cand = ref.edge[side].position - a0;
+    if (std::abs(cand - predY) <= maxDiff) found[k] = cand;
+  }
+  if (std::isfinite(found[0]) && std::isfinite(found[1])) {
+    if (std::abs(found[0] - found[1]) <= std::max(3.0, 0.006 * height)) return 0.5 * (found[0] + found[1]);
+    return std::abs(found[0] - predY) <= std::abs(found[1] - predY) ? found[0] : found[1];
+  }
+  return std::isfinite(found[0]) ? found[0] : found[1];
 }
 
 // Whether an axis moves clearly more than its measurement noise, over consecutive frames.
@@ -2793,7 +2944,7 @@ inline double resolveReading(const std::vector<Reading>& winIn, int centre, doub
   int flips = 0, prev = -1;
   for (int j = 0; j < int(win.size()); ++j) {
     if (!win[size_t(j)].inRange) continue;
-    const int seen = std::isfinite(win[size_t(j)].value) ? 1 : 0;
+    const int seen = std::isfinite(win[size_t(j)].value) || std::isfinite(win[size_t(j)].weak) ? 1 : 0;
     flips += prev >= 0 && seen != prev;
     prev = seen;
   }
@@ -4501,6 +4652,11 @@ Setup setupAutomatic(const std::vector<const G*>& raw, const std::vector<const G
       t.score += t.cover[a] * (yes * 2 >= n ? 0.5 + 0.5 * votes / double(n - 1) : 0.0);
     }
     if (t.setup.track == kTrackPerforations && holdPicture >= 2 && holdsPicture(t)) t.score += 0.2;
+    // Two opposite frame edges confirm each other, and hold the frame by its middle when its
+    // height varies (one edge alone puts the whole change on the other). Between setups that
+    // otherwise score alike, prefer one that found both.
+    if (t.setup.track == kTrackEdges && t.setup.trusted[1] && use[kTop] && use[kBottom] &&
+        t.setup.reference.edge[kTop].ok() && t.setup.reference.edge[kBottom].ok()) t.score += 0.15;
     FGS_LOG("trial sample %zu: track %d side %d, cover %.2f %.2f trusted %d%d, score %.3f\n", c, t.setup.track, t.setup.side, t.cover[0], t.cover[1], t.setup.trusted[0], t.setup.trusted[1], t.score);
     if (t.score > trials[best].score + (best == 0 ? 0.1 : 0.0)) best = c;
   }

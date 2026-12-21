@@ -1322,27 +1322,52 @@ std::array<double, 3> liveCorrection(Instance& in, const LiveState& st, const Li
         win.push_back(inClip(t + j) ? lookup(t + j, t + j == t ? &current : nullptr)[0] : fgs::outsideClip());
       out[0] += fgs::followSlip(win, K, fgs::slipThreshold(current.width()));
     }
-    // A rejected lone edge may be the last (or first) real slip. Check it
-    // against independent picture features before falling back to gap fill.
+    // A rejected vertical slip or splice-blurred edge: verify against independent interior
+    // picture bands of the resolved neighbouring frame(s) before falling back to gap fill.
     if (axis == 1 && !std::isfinite(out[1]) && st.trusted[1] &&
-        ls.track == fgs::kTrackAutomatic && ls.axes != 1 &&
-        (t == ls.range[0] || t == ls.range[1])) {
+        ls.track == fgs::kTrackAutomatic && ls.axes != 1) {
       const auto gate = lookup(t, nullptr)[1];
-      const long adjacent = t == ls.range[0] ? t + 1 : t - 1;
-      if (inClip(adjacent) && (gate.disagree || (std::isfinite(gate.value) && gate.quality >= 0.7))) {
-        const double neighbour = resolved(adjacent, 1);
-        if (std::isfinite(neighbour)) {
-          try {
-            Image other(in.source, double(adjacent));
-            const int w = current.width(), h = current.height();
-            if (other.width() == w && other.height() == h) {
-              auto crop = [&](const Image& im) { return lumaRect(im, w / 4, h / 4, w / 2, h / 2); };
-              out[1] = fgs::confirmEndShift(crop(current), crop(other), gate, neighbour, ls.radius, h);
-              if (std::isfinite(out[1])) logLine("live: frame %ld vertical slip confirmed by picture", t);
-              else logLine("live: frame %ld border shift unconfirmed by picture", t);
+      const bool isEnd = t == ls.range[0] || t == ls.range[1];
+      const bool canConfirm = gate.disagree || (std::isfinite(gate.value) && gate.quality >= 0.7);
+      const bool canRecover = st.setup.track == fgs::kTrackEdges;
+      if (canConfirm || canRecover) {
+        const int w = current.width(), h = current.height();
+        auto crop = [&](const Image& im) { return lumaRect(im, w / 4, h / 4, w / 2, h / 2); };
+        const double valPrev = inClip(t - 1) ? resolved(t - 1, 1) : fgs::kNaN;
+        const double valNext = inClip(t + 1) ? resolved(t + 1, 1) : fgs::kNaN;
+        if (std::isfinite(valPrev) || std::isfinite(valNext)) {
+          fgs::Gray prevCrop, nextCrop;
+          bool hasPrev = false, hasNext = false;
+          if (std::isfinite(valPrev)) {
+            try {
+              Image other(in.source, double(t - 1));
+              if (other.width() == w && other.height() == h) { prevCrop = crop(other); hasPrev = true; }
+            } catch (const std::exception& x) {
+              logLine("live: cannot check frame %ld prev: %s", t, x.what());
             }
-          } catch (const std::exception& x) {
-            logLine("live: cannot check end frame %ld: %s", t, x.what());
+          }
+          if (std::isfinite(valNext)) {
+            try {
+              Image other(in.source, double(t + 1));
+              if (other.width() == w && other.height() == h) { nextCrop = crop(other); hasNext = true; }
+            } catch (const std::exception& x) {
+              logLine("live: cannot check frame %ld next: %s", t, x.what());
+            }
+          }
+          if (hasPrev || hasNext) {
+            const auto hereCrop = crop(current);
+            if (canConfirm)
+              out[1] = fgs::confirmVerticalSlip(hereCrop, hasPrev ? &prevCrop : nullptr, valPrev,
+                                                hasNext ? &nextCrop : nullptr, valNext,
+                                                gate, ls.radius, st.setup.wideRadius, h, isEnd);
+            if (!std::isfinite(out[1]) && canRecover) {
+              const double pred = fgs::predictRigidVerticalShift(hereCrop, hasPrev ? &prevCrop : nullptr, valPrev,
+                                                                 hasNext ? &nextCrop : nullptr, valNext,
+                                                                 ls.radius, st.setup.wideRadius, h);
+              if (std::isfinite(pred))
+                out[1] = fgs::recoverSoftVerticalEdge(lumaRect(current, 0, 0, w, h, true), st.setup.geometry, st.setup.reference, ls.edge, pred, h);
+            }
+            if (std::isfinite(out[1])) logLine("live: frame %ld vertical slip confirmed by picture", t);
           }
         }
       }

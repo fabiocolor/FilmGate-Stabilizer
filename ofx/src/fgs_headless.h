@@ -220,18 +220,40 @@ inline Correction liveCorrection(const LiveState& st, const LiveSettings& ls, co
       for (int j = -2 * K + 1; j <= K - 1; ++j) win.push_back(reading(t + j, 0));
       v += fgs::followSlip(win, K, fgs::slipThreshold(current.width));
     }
-    if (axis == 1 && !std::isfinite(v) && ls.track == fgs::kTrackAutomatic &&
-        (t == ls.range[0] || t == ls.range[1])) {
+    if (axis == 1 && !std::isfinite(v) && ls.track == fgs::kTrackAutomatic) {
       const auto gate = reading(t, 1);
-      const long adjacent = t == ls.range[0] ? t + 1 : t - 1;
-      if (inClip(adjacent) && (gate.disagree || (std::isfinite(gate.value) && gate.quality >= 0.7))) {
-        const double neighbour = resolved(adjacent, 1);
-        if (std::isfinite(neighbour)) clip.get(adjacent, [&](const Picture& other) {
-          const int w = current.width, h = current.height;
-          if (other.width != w || other.height != h) return;
-          auto crop = [&](const Picture& im) { return lumaRect(im, w / 4, h / 4, w / 2, h / 2); };
-          v = fgs::confirmEndShift(crop(current), crop(other), gate, neighbour, ls.radius, h);
-        });
+      const bool isEnd = t == ls.range[0] || t == ls.range[1];
+      const bool canConfirm = gate.disagree || (std::isfinite(gate.value) && gate.quality >= 0.7);
+      const bool canRecover = st.track == fgs::kTrackEdges;
+      if (canConfirm || canRecover) {
+        const int w = current.width, h = current.height;
+        auto crop = [&](const Picture& im) { return lumaRect(im, w / 4, h / 4, w / 2, h / 2); };
+        const double valPrev = inClip(t - 1) ? resolved(t - 1, 1) : fgs::kNaN;
+        const double valNext = inClip(t + 1) ? resolved(t + 1, 1) : fgs::kNaN;
+        if (std::isfinite(valPrev) || std::isfinite(valNext)) {
+          fgs::Gray prevCrop, nextCrop;
+          bool hasPrev = false, hasNext = false;
+          if (std::isfinite(valPrev)) clip.get(t - 1, [&](const Picture& other) {
+            if (other.width == w && other.height == h) { prevCrop = crop(other); hasPrev = true; }
+          });
+          if (std::isfinite(valNext)) clip.get(t + 1, [&](const Picture& other) {
+            if (other.width == w && other.height == h) { nextCrop = crop(other); hasNext = true; }
+          });
+          if (hasPrev || hasNext) {
+            const auto hereCrop = crop(current);
+            if (canConfirm)
+              v = fgs::confirmVerticalSlip(hereCrop, hasPrev ? &prevCrop : nullptr, valPrev,
+                                           hasNext ? &nextCrop : nullptr, valNext,
+                                           gate, ls.radius, st.wideRadius, h, isEnd);
+            if (!std::isfinite(v) && canRecover) {
+              const double pred = fgs::predictRigidVerticalShift(hereCrop, hasPrev ? &prevCrop : nullptr, valPrev,
+                                                                 hasNext ? &nextCrop : nullptr, valNext,
+                                                                 ls.radius, st.wideRadius, h);
+              if (std::isfinite(pred))
+                v = fgs::recoverSoftVerticalEdge(edgeLuma(lumaRect(current, 0, 0, w, h)), st.geometry, st.reference, ls.edge, pred, h);
+            }
+          }
+        }
       }
     }
     if (axis < 2) {
