@@ -259,6 +259,8 @@ Platform options (macOS universal builds, Windows NSIS, Linux glibc 2.28
 packaging and test suites) are in [docs/BUILD.md](docs/BUILD.md). There is no
 CI service; releases are built and checked locally.
 
+See all five [free film restoration tools](https://fabiocolor.github.io/experimental-film-restoration-ml/tools/), and which one to use for which problem.
+
 ## Support
 
 FilmGate Stabilizer is free and open source. Developing it is not free, though:
